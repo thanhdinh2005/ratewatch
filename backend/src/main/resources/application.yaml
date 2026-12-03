@@ -54,6 +54,19 @@ app:
     # for years. The provider updates daily, so 24h is already generous.
     max-delay: 24h
 
+  retry:
+    # Max consecutive failed ticks before giving up and waiting for the next
+    # scheduled tick (which uses fallback-delay). A success resets the counter.
+    max-attempts: 5
+    # First retry delay; subsequent delays grow by multiplier.
+    initial-delay: 30s
+    # Exponential growth factor per attempt.
+    multiplier: 2.0
+    # Hard ceiling for any retry delay.
+    max-delay: 30m
+    # Jitter factor ±fraction (0.1 = ±10%). Prevents thundering herd.
+    jitter-factor: 0.1
+
 logging:
   level:
     root: INFO

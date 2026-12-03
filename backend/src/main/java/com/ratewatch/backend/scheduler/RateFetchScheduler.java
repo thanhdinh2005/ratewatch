@@ -1,5 +1,7 @@
 package com.ratewatch.backend.scheduler;
 
+import com.ratewatch.backend.client.RateApiException;
+import com.ratewatch.backend.config.RetryPolicy;
 import com.ratewatch.backend.config.ScheduleProperties;
 import com.ratewatch.backend.entity.RateHistory;
 import com.ratewatch.backend.repository.RateHistoryRepository;
@@ -45,6 +47,8 @@ public class RateFetchScheduler {
   private final TaskScheduler taskScheduler;
   private final Clock clock;
   private final ScheduleProperties scheduleProperties;
+  private final RetryPolicy retryPolicy;
+  private int consecutiveFailures = 0;
 
   @EventListener(ApplicationReadyEvent.class)
   public void bootstrap() {
@@ -68,40 +72,58 @@ public class RateFetchScheduler {
     Instant startedAt = clock.instant();
     SyncResult result = null;
     String outcome = "FAILED";
+    Instant nextRunAt = null;
 
     try {
       result = fetchRateUseCase.execute();
       outcome = result.outcome().name();
-    } catch (Exception exception) {
-      // Two lines on failure on purpose: the stack trace here, the summary in
-      // scheduleNext. Merge them only if you stop needing the trace.
-      log.error("rate_scheduler.fetch_failed", exception);
+      consecutiveFailures = 0;
+
+    } catch (RateApiException e) {
+      Instant now = clock.instant();
+
+      Duration retryDelay =
+        retryPolicy.nextDelay(consecutiveFailures, e.getKind());
+
+      if (retryDelay != null) {
+        consecutiveFailures++;
+        nextRunAt = now.plus(retryDelay);
+
+        log.info(
+          "rate_scheduler.retry attempt={} kind={} delay={} nextRunAt={}",
+          consecutiveFailures, e.getKind(), retryDelay, nextRunAt
+        );
+      } else {
+        // Permanent failure or retry attempts exhausted.
+        consecutiveFailures = 0;
+        nextRunAt = now.plus(fallbackDelay());
+      }
+
+    } catch (Exception e) {
+      // Unexpected application failure: do not retry blindly.
+      log.error("rate_scheduler.unexpected_failure", e);
+
+      consecutiveFailures = 0;
+      nextRunAt = clock.instant().plus(fallbackDelay());
+
     } finally {
-      scheduleNext(outcome, result, startedAt);
-    }
-  }
+      if (nextRunAt == null) {
+        // Success path: follow provider's normal schedule.
+        Instant now = clock.instant();
+        Duration delay = resolveNextDelay(now);
+        nextRunAt = now.plus(delay);
+      }
 
-  // Xử lý failed khi không có new record
-  private void scheduleNext(String outcome, SyncResult result, Instant startedAt) {
-    Instant now = clock.instant();
+      scheduleNextRun(nextRunAt);
 
-    // TODO(you), US-03 policy: after a FAILED tick no new row exists, so this
-    // reads the PREVIOUS row, whose next_update_at is already in the past. That
-    // clamps to minDelay (default 1m) and retries ~60 times an hour for the
-    // whole outage. Decide: keep it (a slow retry loop) or use fallbackDelay()
-    // when outcome is FAILED. Then delete this comment.
-    Duration delay = resolveNextDelay(now);
-    Instant nextRunAt = now.plus(delay);
-
-    scheduleNextRun(nextRunAt);
-
-    log.info(
-        "rate_scheduler.tick outcome={} fetchedAt={} nextRunAt={} delay={} durationMs={}",
+      log.info(
+        "rate_scheduler.tick outcome={} fetchedAt={} nextRunAt={} durationMs={}",
         outcome,
         result != null ? result.fetchedAt() : null,
         nextRunAt,
-        delay,
-        Duration.between(startedAt, clock.instant()).toMillis());
+        Duration.between(startedAt, clock.instant()).toMillis()
+      );
+    }
   }
 
   /**
