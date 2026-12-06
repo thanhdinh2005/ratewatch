@@ -14,7 +14,10 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 import org.springframework.scheduling.TaskScheduler;
+import org.springframework.dao.DataIntegrityViolationException;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -188,5 +191,38 @@ class RateFetchSchedulerTest {
     assertThat(scheduledAt()).last()
         .as("the failure after a success must use the initial delay again")
         .isEqualTo(NOW.plus(Duration.ofSeconds(30)));
+  }
+
+  /**
+   * US-04, option 1: a duplicate {@code fetched_at} is a no-op, not an incident.
+   *
+   * <p>Two writers raced: one inserted, the other hit {@code UNIQUE (fetched_at)}
+   * and got {@link DataIntegrityViolationException}. Semantically that is the
+   * same outcome as the cheap {@code existsByFetchedAt} check — nothing to do —
+   * so the loop must fall through to the provider's schedule. Treating it as a
+   * failure would retry (or fall back) and log an ERROR for a correct outcome.
+   *
+   * <p>The expected instant is deliberately 2h while the fallback is 1h, so the
+   * assertion proves which branch ran instead of passing for the wrong reason.
+   *
+   * <p>{@code LENIENT} because before the fix the repository is never consulted:
+   * the stub would be "unnecessary" and mask the real assertion with a
+   * {@code UnnecessaryStubbingException}. After the fix it is used.
+   */
+  @Test
+  @MockitoSettings(strictness = Strictness.LENIENT)
+  void treatsAUniqueViolationAsASkippedSyncInsteadOfAFailure() {
+    given(fetchRateUseCase.execute())
+        .willThrow(new DataIntegrityViolationException(
+            "duplicate key value violates unique constraint \"uq_rate_history_fetched_at\""));
+    given(rateHistoryRepository.findTopByOrderByFetchedAtDesc())
+        .willReturn(Optional.of(historyWithNextUpdate(NOW.plus(Duration.ofHours(2)))));
+
+    scheduler.bootstrap();
+    tickAt(0).run();
+
+    assertThat(scheduledAt())
+        .as("a duplicate is a no-op: follow the provider schedule, do not retry, do not fall back")
+        .containsExactly(NOW, NOW.plus(Duration.ofHours(2)));
   }
 }

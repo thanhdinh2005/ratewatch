@@ -12,6 +12,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
 import org.springframework.core.task.TaskRejectedException;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.stereotype.Component;
 
@@ -99,6 +100,10 @@ public class RateFetchScheduler {
         nextRunAt = now.plus(fallbackDelay());
       }
 
+    } catch (DataIntegrityViolationException e) {
+      outcome = "SKIPPED_DUPLICATE";
+      consecutiveFailures = 0;
+      log.warn("rate_scheduler.skipped ");
     } catch (Exception e) {
       // Unexpected application failure: do not retry blindly.
       log.error("rate_scheduler.unexpected_failure", e);
