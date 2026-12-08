@@ -70,7 +70,8 @@ class RateHistoryUniqueConstraintTest {
 
   @Test
   void theCheapCheckSeesTheStoredRow() {
-    Instant fetchedAt = Instant.parse("2026-12-05T00:17:02Z");
+    //the previous tests commit their rows, so this timestamp must not collide with theirs.
+    Instant fetchedAt = Instant.parse("2026-12-07T00:17:02Z");
 
     assertThat(rateHistoryRepository.existsByFetchedAt(fetchedAt)).isFalse();
 
