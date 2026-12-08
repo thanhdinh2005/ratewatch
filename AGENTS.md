@@ -174,11 +174,18 @@ Dependency direction is one-way; a cycle means the package is wrong:
 
 ```
 api -> usecase -> {client, repository, cache}
-scheduler -> usecase -> repository -> entity
+scheduler -> {usecase, repository} -> entity
 ```
 
+- `scheduler -> repository` is deliberate and narrow: US-02 reads
+  `findTopByOrderByFetchedAtDesc()` to recover the next run time after a
+  restart. The scheduler still holds no *rules* (no retry policy, no dedup
+  decision) — only "when do I wake up". Anything that decides *what* to write
+  stays in `usecase/`.
+
 - `client` knows nothing about the database. `repository` knows nothing about
-  HTTP. `scheduler` knows nothing about either — only "run the use case now".
+  HTTP. `scheduler` knows nothing about HTTP and owns no data rules — it says
+  "run the use case now" and "wake me at this instant", nothing else.
 - A class that needs two of those concerns at once belongs in `usecase/`.
 - Exception mapping is the one permitted exception to the arrows above:
   `api/error/GlobalExceptionHandler` may read `client` failure types, because
@@ -251,12 +258,24 @@ scheduler -> usecase -> repository -> entity
 - [ ] Exact mechanism for simulating failure (env flag toggling the
   client, or a local mock server - decide and document here)
 - [x] Duplicate `fetched_at` policy: fail loudly, `ON CONFLICT DO NOTHING`,
-  or `DO UPDATE` (needs an `updated_at` column if you want it observable)
+  or `DO UPDATE` (needs an `updated_at` column if you want it observable).
+  **Decided: (a) fail loudly.** Belt and braces, on purpose:
+  1. `usecase/FetchRateUseCase` asks `existsByFetchedAt` first and returns
+     `SyncResult.skipped(...)` — the cheap path, handles the common case.
+  2. `UNIQUE (fetched_at)` is the actual guarantee; the racing insert
+     surfaces as `DataIntegrityViolationException`, which
+     `scheduler/RateFetchScheduler` treats as a no-op.
+  No upsert, no `updated_at`. Accepted cost: the `existsByFetchedAt` + INSERT
+  still runs inside one `@Transactional` that also wraps the HTTP call, and
+  the catch sits in the scheduler rather than the use case. That is a known
+  simplification, revisited when US-05/US-07 make it hurt, not now.
 - [x] HTTP connect/read timeouts — must exist before US-03 means anything;
   without one, a hung call blocks forever and no backoff ever runs
 - [x] `created_at`: database default or application-set (choosing the app
   means enabling JPA auditing; the DB already has a default)
-- [ ] Package map in §3.1 confirmed (`usecase/`, `entity/`, `api/` added)
+- [x] Package map in §3.1 confirmed. The only deviation from the original
+  arrows is `scheduler -> repository` (US-02 restart recovery); everything
+  else matches the code. `cache/` and `realtime/` do not exist yet.
 - [x] Error model (decided): **two types.** `client/RateApiException` +
   `RateApiFailureKind` describe *cause* and carry no retryability;
   `api/error/*` (`ErrorCode`, `AppException`, `ErrorResponse`,
