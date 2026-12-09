@@ -16,6 +16,22 @@ spring:
     baseline-on-migrate: true
     validate-on-migrate: true
 
+  # US-05. Names match what docker-compose.yml passes to the backend container,
+  # so REDIS_HOST=redis works there and localhost:6379 works through the tunnel.
+  data:
+    redis:
+      host: ${REDIS_HOST:localhost}
+      port: ${REDIS_PORT:6379}
+      # Empty string is fine: RedisPassword.of() treats blank as "no auth".
+      # The homelab sets a real password via --requirepass.
+      password: ${REDIS_PASSWORD:}
+      # Without a timeout, a hung Redis makes every cache read wait ~60 s
+      # (Lettuce's default command timeout) before falling back to Postgres.
+      # A cache that can stall a request for a minute is worse than no cache.
+      # This is US-03's lesson applied to the cache layer.
+      connect-timeout: 2s
+      timeout: 2s
+
 server:
   servlet:
     context-path: /api
@@ -66,6 +82,23 @@ app:
     max-delay: 30m
     # Jitter factor ±fraction (0.1 = ±10%). Prevents thundering herd.
     jitter-factor: 0.1
+
+  cache:
+    # One key: the scope is USD/VND and EUR/VND, so there is no per-currency
+    # fan-out. The "rate:latest" prefix matches the log field names already in
+    # use (rate_sync.*, rate_scheduler.*) so a grep across logs and keys works.
+    key: rate:latest
+    # THE decision in this block. With cache-aside, a rate written by the
+    # scheduler is invisible to readers until this expires, so read it as
+    # "maximum staleness tolerated", not "lifetime".
+    #   1h  — dashboard may show a rate up to 1h old. Costs at most one extra
+    #         Postgres round trip per hour per running instance.
+    #   26h — near-zero cache misses, but a fresh rate can stay hidden for more
+    #         than a day. Wrong for a dashboard that claims to show "latest".
+    # The provider publishes about once a day; pick by how stale the UI may be,
+    # never by hit-rate. Update-on-write (done in the use case, not here) is
+    # what would make this value irrelevant.
+    ttl: ${RATE_CACHE_TTL:1h}
 
 logging:
   level:
