@@ -100,6 +100,22 @@ app:
     # what would make this value irrelevant.
     ttl: ${RATE_CACHE_TTL:1h}
 
+  realtime:
+    # US-06. Defaults to OFF on purpose: with enabled=true and no SUPABASE_URL,
+    # every scheduled tick would attempt a request to an unconfigured project.
+    # Opt in explicitly once the project exists (`REALTIME_ENABLED=true`).
+    enabled: ${REALTIME_ENABLED:false}
+    # Project base URL WITHOUT a trailing slash: https://<ref>.supabase.co
+    # Empty is tolerated by the bean (a String, not a URI, so it cannot fail
+    # at startup) — the enabled flag is what prevents it being used.
+    url: ${SUPABASE_URL:}
+    # service_role key, NOT anon: row-level security blocks anonymous inserts.
+    # A secret: never commit it, never log it.
+    service_key: ${SUPABASE_SERVICE_KEY:}
+    # Table name, so a rename does not need a code change. The table must hold
+    # exactly one row (`id = 'latest'`); see the schema note in RateTick.
+    table: rate_tick
+
 logging:
   level:
     root: INFO
