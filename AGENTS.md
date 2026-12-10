@@ -173,8 +173,9 @@ com.ratewatch.backend
 Dependency direction is one-way; a cycle means the package is wrong:
 
 ```
-api -> usecase -> {client, repository, cache}
+api -> usecase -> {client, repository, cache, realtime}
 scheduler -> {usecase, repository} -> entity
+realtime -> {cache} (value types only)
 ```
 
 - `scheduler -> repository` is deliberate and narrow: US-02 reads
@@ -182,6 +183,18 @@ scheduler -> {usecase, repository} -> entity
   restart. The scheduler still holds no *rules* (no retry policy, no dedup
   decision) — only "when do I wake up". Anything that decides *what* to write
   stays in `usecase/`.
+
+- `usecase -> realtime` is an **event**, not a method call: the use case
+  publishes `RatePersisted` inside its transaction and `RateTickListener`
+  handles it with `@TransactionalEventListener(AFTER_COMMIT)`. Two rules follow
+  from that and are easy to break by accident:
+  - the event payload is a value (`cache/LatestRate`), never `entity/RateHistory`
+    — the listener runs after the session is gone, so a detached entity would
+    invite lazy-loading surprises;
+  - `realtime` never reads the database and never imports `repository`. It is
+    told what happened; it does not go looking.
+  - `realtime` is allowed to fail: an exception that escapes `AFTER_COMMIT`
+    cannot roll back, and would turn a successful sync into a failed tick.
 
 - `client` knows nothing about the database. `repository` knows nothing about
   HTTP. `scheduler` knows nothing about HTTP and owns no data rules — it says
@@ -274,8 +287,9 @@ scheduler -> {usecase, repository} -> entity
 - [x] `created_at`: database default or application-set (choosing the app
   means enabling JPA auditing; the DB already has a default)
 - [x] Package map in §3.1 confirmed. The only deviation from the original
-  arrows is `scheduler -> repository` (US-02 restart recovery); everything
-  else matches the code. `cache/` and `realtime/` do not exist yet.
+  arrows are `scheduler -> repository` (US-02 restart recovery) and
+  `usecase -> realtime` (event, not call). `cache/` exists; `realtime/` exists
+  as of US-06; `api/` does not exist yet.
 - [x] Error model (decided): **two types.** `client/RateApiException` +
   `RateApiFailureKind` describe *cause* and carry no retryability;
   `api/error/*` (`ErrorCode`, `AppException`, `ErrorResponse`,
