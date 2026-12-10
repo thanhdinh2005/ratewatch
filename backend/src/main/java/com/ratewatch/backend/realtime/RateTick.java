@@ -1,5 +1,6 @@
 package com.ratewatch.backend.realtime;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
 import com.ratewatch.backend.cache.LatestRate;
 
 import java.math.BigDecimal;
@@ -12,9 +13,19 @@ import java.time.Instant;
  * what the cached read shows, so a difference between the two would be a bug
  * in the story, not a feature.
  *
- * <p>Field names are snake_case to match the Postgres column names, so no
- * per-field {@code @JsonProperty} mapping is needed and a typo fails against
- * the real API rather than silently posting a field Supabase ignores.
+ * <p>The JSON field names must be snake_case to match the Postgres column
+ * names, so each field carries an explicit {@code @JsonProperty}. Record
+ * component names are camelCase in Java, and without the annotation Jackson
+ * would send {@code usdToVnd} — PostgREST rejects a field that is not a column,
+ * so this is the difference between a 400 and a written row.
+ *
+ * <p>Note the annotation is {@code com.fasterxml.jackson.annotation.JsonProperty}
+ * (Jackson 2) even though Boot 4.2 brings Jackson 3 ({@code tools.jackson}).
+ * That is correct: Jackson 3 reads the Jackson 2 annotation package, verified
+ * against its {@code JacksonAnnotationIntrospector}. Do not "fix" the import.
+ *
+ * <p>{@code id} needs no annotation — the Java name and the column name are
+ * identical.
  *
  * <p>{@code updatedAt} is set by the sender, not by the database default:
  * PostgREST would otherwise only stamp it on INSERT, and this row is
@@ -22,11 +33,19 @@ import java.time.Instant;
  * first write is worse than no column.
  */
 public record RateTick(
-    String id,
-    BigDecimal usdToVnd,
-    BigDecimal eurToVnd,
-    Instant fetchedAt,
-    Instant updatedAt
+  String id,
+
+  @JsonProperty("usd_to_vnd")
+  BigDecimal usdToVnd,
+
+  @JsonProperty("eur_to_vnd")
+  BigDecimal eurToVnd,
+
+  @JsonProperty("fetched_at")
+  Instant fetchedAt,
+
+  @JsonProperty("updated_at")
+  Instant updatedAt
 ) {
 
   /**

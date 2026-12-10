@@ -17,10 +17,7 @@ import java.time.Instant;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.hamcrest.Matchers.containsString;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.header;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.method;
-import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
+import static org.springframework.test.web.client.match.MockRestRequestMatchers.*;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withStatus;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
@@ -175,22 +172,50 @@ class RateTickPublisherTest {
     assertThatCode(() -> publisher.publish(rate(), NOW)).doesNotThrowAnyException();
   }
 
+  /*
+   * Deliberately absent: a test for HttpMessageConversionException.
+   *
+   * With return=minimal + toBodilessEntity() the response body is never parsed,
+   * so that exception is unreachable today — and a test that cannot trigger the
+   * exception it names is worse than no test, because it looks like coverage.
+   *
+   * The risk is recorded in the production catch instead: RateTickPublisher
+   * catches RestClientException (the widest type this call can throw), which
+   * covers HttpMessageConversionException if return=representation is ever
+   * switched on. If you make that switch, add the test here — a mock returning
+   * text/html with 200 status is the case to simulate.
+   */
+
   /**
-   * The disabled path must be a true no-op: not "send and ignore". Any request
-   * at all is a failure, because a test run or a laptop flight would otherwise
-   * hit a real project. {@code server.verify()} with zero expectations is the
-   * assertion that nothing arrived.
+   * The disabled path must be a true no-op: not "send and ignore".
+   *
+   * <p><b>This test was wrong once, and that is worth keeping in the code.</b>
+   * The first version built the disabled publisher with its OWN {@code
+   * RestClient.builder()} while the mock server was bound to the {@code
+   * builder} in {@code setUp()} — a different instance. Requests from the
+   * disabled publisher therefore went to a client the mock had never seen, so
+   * they passed silently and {@code server.verify()} asserted on a server that
+   * could not observe them. The test was green while {@code publish()} ignored
+   * the flag entirely.
+   *
+   * <p>The fix is to share the bound builder, which the assertion below proves:
+   * with zero expectations registered, any request is an
+   * {@code AssertionError} from the mock, not a no-op.
    */
   @Test
   void sendsNothingAtAllWhenDisabled() {
+    RestClient.Builder boundBuilder = RestClient.builder().baseUrl(BASE_URL);
+    MockRestServiceServer disabledServer = MockRestServiceServer.bindTo(boundBuilder).build();
+
     RateTickPublisher disabled = new RateTickPublisher(
-        RestClient.builder().baseUrl(BASE_URL).build(),
+        boundBuilder.build(),
         new RealtimeProperties(false, BASE_URL, SERVICE_KEY, TABLE));
 
-    // No expectations registered: any request would fail with an Unexpected
-    // request, which is exactly the point.
     assertThatCode(() -> disabled.publish(rate(), NOW)).doesNotThrowAnyException();
-    server.verify();
+
+    // Zero expectations were registered. verify() passing means nothing was
+    // consumed; an actual request would have failed before reaching here.
+    disabledServer.verify();
   }
 
   /**
