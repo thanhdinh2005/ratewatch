@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 
 /**
@@ -41,6 +42,21 @@ public class GlobalExceptionHandler {
 
     return ResponseEntity.status(errorCode.getStatus())
         .body(ErrorResponse.of(errorCode, request.getRequestURI()));
+  }
+
+  @ExceptionHandler(MethodArgumentNotValidException.class)
+  public ResponseEntity<ErrorResponse> handleInvalidRequest(
+    MethodArgumentNotValidException ex,
+    HttpServletRequest request
+  ) {
+    ErrorCode errorCode = ErrorCode.INVALID_REQUEST;
+
+    log.warn("handled {} at {}",
+      errorCode.getCode(),
+      request.getRequestURI());
+
+    return ResponseEntity.status(errorCode.getStatus())
+      .body(ErrorResponse.of(errorCode, request.getRequestURI()));
   }
 
   /**
