@@ -2,11 +2,14 @@ package com.ratewatch.backend.repository;
 
 import com.ratewatch.backend.entity.RateHistory;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
 import java.time.Instant;
 import java.util.Optional;
 
-public interface RateHistoryRepository extends JpaRepository<RateHistory, Long> {
+public interface RateHistoryRepository extends
+  JpaRepository<RateHistory, Long>,
+  JpaSpecificationExecutor<RateHistory> {
 
   /**
    * Derived query: counts as a "does this source update already have a row".

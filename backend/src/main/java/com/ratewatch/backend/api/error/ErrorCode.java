@@ -20,17 +20,54 @@ import org.springframework.http.HttpStatus;
 @Getter
 public enum ErrorCode {
 
-  INTERNAL_ERROR("RW-INTERNAL", HttpStatus.INTERNAL_SERVER_ERROR,
-      "Unexpected server error"),
+  INTERNAL_ERROR(
+    "RW-INTERNAL",
+    HttpStatus.INTERNAL_SERVER_ERROR,
+    "Unexpected server error"),
 
-  RATE_PROVIDER_UNAVAILABLE("RW-PROVIDER-UNAVAILABLE", HttpStatus.SERVICE_UNAVAILABLE,
-      "Exchange rate provider is unavailable"),
+  RATE_PROVIDER_UNAVAILABLE(
+    "RW-PROVIDER-UNAVAILABLE",
+    HttpStatus.SERVICE_UNAVAILABLE,
+    "Exchange rate provider is unavailable"),
 
-  RATE_PROVIDER_BAD_PAYLOAD("RW-PROVIDER-BAD-PAYLOAD", HttpStatus.BAD_GATEWAY,
-      "Exchange rate provider returned an unusable payload"),
+  RATE_PROVIDER_BAD_PAYLOAD(
+    "RW-PROVIDER-BAD-PAYLOAD",
+    HttpStatus.BAD_GATEWAY,
+    "Exchange rate provider returned an unusable payload"),
 
-  RATE_HISTORY_NOT_FOUND("RW-HISTORY-NOT-FOUND", HttpStatus.NOT_FOUND,
-      "No rate history for the requested range");
+  RATE_HISTORY_NOT_FOUND("RW-HISTORY-NOT-FOUND",
+    HttpStatus.NOT_FOUND,
+    "No rate history for the requested range"),
+
+  INVALID_DATE_RANGE(
+    "RW-INVALID-DATE-RANGE",
+    HttpStatus.BAD_REQUEST,
+    "The start date must not be after the end date"
+  ),
+
+  INVALID_PAGINATION(
+    "RW-INVALID-PAGINATION",
+    HttpStatus.BAD_REQUEST,
+    "Invalid pagination parameters"
+  ),
+
+  INVALID_SORT_FIELD(
+    "RW-INVALID-SORT-FIELD",
+    HttpStatus.BAD_REQUEST,
+    "Unsupported sort field"
+  ),
+
+  INVALID_REQUEST(
+    "RW-INVALID-REQUEST",
+    HttpStatus.BAD_REQUEST,
+    "Request parameters are invalid"
+  ),
+
+  INVALID_SORT_DIRECTION(
+    "RW-INVALID-SORT-DIRECTION",
+    HttpStatus.BAD_REQUEST,
+    "Invalid sort direction"
+  );
 
   private final String code;
   private final HttpStatus status;
