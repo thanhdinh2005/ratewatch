@@ -1,0 +1,22 @@
+flowchart TD
+    A["RateApiClient.fetchRate()"] --> B{"profile failure-sim?"}
+    B -->|không| C["RealRateApiClient.request()"]
+    B -->|có| M["MockRateApiClient.parseMode()<br/>đọc query param mode= của app.api.base-url"]
+    C --> D["GET {base-url}/latest/{baseCurrency}<br/>connect-timeout 3s, read-timeout 10s"]
+    D --> E{"kết quả HTTP"}
+    E -->|2xx có body| F["RateApiResponse"]
+    E -->|2xx body rỗng| G["RateApiException.invalidPayload('empty response body')"]
+    E -->|4xx/5xx| H["RateApiException.httpStatus(status, body)"]
+    E -->|timeout / DNS / connect / TLS| I["RateApiException.transport(message)"]
+    E -->|RestClientException khác| J["RateApiException.invalidPayload(...)"]
+    F --> K{"requireSuccess(): result == 'success'?"}
+    K -->|không| L["RateApiException.providerRejected(errorType)"]
+    K -->|có| N{"requireUsable():<br/>baseCode == baseCurrency,<br/>rates != null, có VND và EUR,<br/>timeLastUpdateUnix > 0"}
+    N -->|không đạt| O["RateApiException.invalidPayload(...)"]
+    N -->|đạt| P["trả RateApiResponse cho FetchRateUseCase"]
+    M --> M2{"mode"}
+    M2 -->|TRANSPORT| M3["throw transport('simulated connect timeout')"]
+    M2 -->|HTTP_503| M4["throw httpStatus(503)"]
+    M2 -->|PROVIDER_REJECTED| M5["throw providerRejected('quota-reached')"]
+    M2 -->|INVALID_PAYLOAD| M6["trả payload thiếu VND/EUR"]
+    M2 -->|SUCCESS hoặc không parse được| M7["trả payload mẫu VND + EUR"]

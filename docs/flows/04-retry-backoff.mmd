@@ -1,0 +1,19 @@
+flowchart TD
+    A["scheduler catch RateApiException<br/>kind = ex.getKind()<br/>attempt = consecutiveFailures"] --> B{"kind retryable?"}
+    B -->|PROVIDER_REJECTED / INVALID_PAYLOAD| N["trả null<br/>scheduler dùng fallbackDelay()"]
+    B -->|TRANSPORT / HTTP_STATUS| C{"attempt >= maxAttempts?"}
+    C -->|có| N
+    C -->|không| D["base = initialDelay * multiplier^attempt"]
+    D --> E["capped = min(base, maxDelay)"]
+    E --> F["jittered = capped * (1 + jitterFactor * (2*rand - 1))"]
+    F --> G["final = min(jittered, maxDelay)"]
+    G --> H["trả Duration final"]
+    H --> I["scheduler: nextRunAt = now + delay<br/>consecutiveFailures++"]
+
+    subgraph CFG["Giá trị mặc định trong application.yaml"]
+        C1["max-attempts: 5"]
+        C2["initial-delay: 30s"]
+        C3["multiplier: 2.0"]
+        C4["max-delay: 30m"]
+        C5["jitter-factor: 0.1"]
+    end

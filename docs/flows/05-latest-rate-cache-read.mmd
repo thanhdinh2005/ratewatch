@@ -1,0 +1,31 @@
+flowchart TD
+    A["GET /api/rates/latest"] --> B["RateController.getLatestHistory()"]
+    B --> C["GetLatestRateUseCase.execute()"]
+    C --> D["LatestRateCache.getLatest()"]
+    D --> E["Redis GET app.cache.key (rate:latest)"]
+    E -->|cache hit| F["log rate_cache.hit"]
+    E -->|cache miss - null| G["Postgres findTopByOrderByFetchedAtDesc()"]
+    E -->|DataAccessException| H["log rate_cache.unavailable"]
+    E -->|SerializationException| I["log rate_cache.deserialization_failed"]
+    H --> J["Postgres findTopByOrderByFetchedAtDesc()"]
+    I --> K["Redis DEL key<br/>thành công: log evicted<br/>lỗi: log evict_failed"]
+    K --> J
+    G --> L{"có row?"}
+    J --> M{"có row?"}
+    L -->|không| N["log rate_cache.empty<br/>Optional.empty"]
+    L -->|có| O["LatestRate.from(history)"]
+    O --> P{"Redis SET key value TTL"}
+    P -->|thành công| Q["log rate_cache.filled"]
+    P -->|DataAccessException| R["log rate_cache.fill_failed"]
+    Q --> S["return Optional.of(newRate)"]
+    R --> S
+    M -->|không| N
+    M -->|có| T["return Optional.of(LatestRate.from(history))<br/>không ghi lại Redis"]
+    F --> U["return Optional.of(cacheRate)"]
+    S --> V["GetLatestRateUseCase: present<br/>LatestRateResult.fromCache"]
+    T --> V
+    U --> V
+    N --> W["GetLatestRateUseCase: empty<br/>throw UseCaseException.rateHistoryNotFound()"]
+    V --> X["200 AppResponse.success(LatestRateHistoryResponse)"]
+    W --> Y["RateController mapUseCaseException<br/>AppException(RATE_HISTORY_NOT_FOUND)"]
+    Y --> Z["GlobalExceptionHandler<br/>404 ErrorResponse"]
