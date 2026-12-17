@@ -1,0 +1,22 @@
+flowchart TD
+    A["GET /api/rates/history<br/>query params -> HistoryFilter"] --> B["validateApiFilter()"]
+    B -->|sortDir null| E1["AppException(INVALID_SORT_DIRECTION)"]
+    B -->|hợp lệ| C["RateController.toQuery()<br/>RateHistoryQuery"]
+    C --> D["GetRateHistoryUseCase.execute(query)"]
+    D --> E{"validateQuery"}
+    E -->|from > to| E2["UseCaseException(INVALID_DATE_RANGE)"]
+    E -->|pageNo < 0 hoặc pageSize < 1 hoặc > 100| E3["UseCaseException(INVALID_PAGINATION)"]
+    E -->|sortBy không thuộc fetchedAt / createdAt| E4["UseCaseException(INVALID_SORT_FIELD)"]
+    E -->|sortDir null| E5["UseCaseException(INVALID_SORT_DIRECTION)"]
+    E -->|hợp lệ| F["PageRequest.of(pageNo, pageSize,<br/>Sort.by(dir, sortBy).and(Sort.by('id')))"]
+    F --> G["rateHistoryRepository.findAll(<br/>RateHistorySpecifications.byQuery(query), pageable)"]
+    G --> H["Postgres SELECT rate_history<br/>WHERE fetched_at >= from và <= to<br/>ORDER BY sort + id"]
+    H --> I["Page<RateHistory> -> map(RateHistoryItem::fromEntity)"]
+    I --> J["RateHistoryPageResult.from(...)"]
+    J --> K["200 PageResponse<RateHistoryResponse><br/>usdToVnd, eurToVnd, fetchedAt"]
+    E1 --> L["GlobalExceptionHandler<br/>400 ErrorResponse"]
+    E2 --> M["RateController.mapUseCaseException<br/>-> AppException"]
+    E3 --> M
+    E4 --> M
+    E5 --> M
+    M --> L

@@ -1,0 +1,47 @@
+sequenceDiagram
+    autonumber
+    participant S as RateFetchScheduler
+    participant U as FetchRateUseCase
+    participant C as RateApiClient
+    participant R as RateHistoryRepository
+    participant DB as Postgres rate_history
+    participant EV as ApplicationEventPublisher
+
+    S->>U: execute()
+    activate U
+    Note over U: @Transactional bắt đầu
+    U->>C: fetchRate()
+    alt client ném RateApiException
+        C-->>U: RateApiException
+        U-->>S: ném nguyên vẹn (không log, không retry ở đây)
+    else client trả RateApiResponse
+        C-->>U: response
+        U->>U: fetchedAt = Instant.ofEpochSecond(timeLastUpdateUnix)
+        U->>R: existsByFetchedAt(fetchedAt)
+        alt đã tồn tại
+            R-->>U: true
+            U-->>S: SyncResult.skipped(fetchedAt)
+        else chưa tồn tại
+            R-->>U: false
+            U->>U: vnd = rates.get('VND'), eur = rates.get('EUR')
+            alt thiếu VND hoặc EUR
+                U-->>S: ném RateApiException.invalidPayload
+            else đủ dữ liệu
+                U->>U: nextUpdateAt = timeNextUpdateUnix (có thể null)
+                U->>U: RateHistory.create(...)<br/>eurToVnd = usdToVnd / usdToEur
+                U->>R: save(rateHistory)
+                R->>DB: INSERT rate_history
+                alt INSERT thành công
+                    DB-->>R: row
+                    U->>EV: publishEvent(RatePersisted(LatestRate.from(entity)))
+                    Note over EV: listener AFTER_COMMIT chạy sau commit
+                    U-->>S: SyncResult.saved(fetchedAt)
+                else vi phạm UNIQUE (fetched_at)
+                    DB-->>R: DataIntegrityViolationException
+                    R-->>U: ném
+                    U-->>S: ném DataIntegrityViolationException
+                end
+            end
+        end
+    end
+    deactivate U

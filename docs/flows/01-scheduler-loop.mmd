@@ -1,0 +1,31 @@
+flowchart TD
+    A["ApplicationReadyEvent"] --> B{"app.schedule.enabled?"}
+    B -->|false| Z["log rate_scheduler.disabled<br/>không schedule"]
+    B -->|true| C["bootstrap()<br/>scheduleNextRun(clock.instant())"]
+    C --> D["tick() trên thread rate-sync-"]
+    D --> E["fetchRateUseCase.execute()"]
+    E -->|SyncResult| F["outcome = result.outcome()<br/>consecutiveFailures = 0"]
+    E -->|RateApiException| G["retryPolicy.nextDelay(consecutiveFailures, kind)"]
+    G --> H{"kết quả khác null?"}
+    H -->|có| I["consecutiveFailures++<br/>nextRunAt = now + retryDelay"]
+    H -->|không| J["consecutiveFailures = 0<br/>nextRunAt = now + fallbackDelay()"]
+    E -->|DataIntegrityViolationException| K["outcome = SKIPPED_DUPLICATE<br/>consecutiveFailures = 0"]
+    E -->|Exception khác| L["log error<br/>consecutiveFailures = 0<br/>nextRunAt = now + fallbackDelay()"]
+    F --> M["finally"]
+    I --> M
+    J --> M
+    K --> M
+    L --> M
+    M --> N{"nextRunAt == null?"}
+    N -->|có| O["resolveNextDelay(now)"]
+    N -->|không| S["scheduleNextRun(nextRunAt)"]
+    O --> P["findTopByOrderByFetchedAtDesc()"]
+    P -->|row có nextUpdateAt| Q["delay = clamp(now -> nextUpdateAt, minDelay, maxDelay)"]
+    P -->|row null / nextUpdateAt null| R["fallbackDelay()"]
+    P -->|DB lỗi| R
+    Q --> T["nextRunAt = now + delay"]
+    R --> T
+    T --> S
+    S --> U{"TaskScheduler.schedule()"}
+    U -->|nhận| V["tick kế tiếp tồn tại<br/>log rate_scheduler.tick"]
+    U -->|TaskRejectedException| W["log warn<br/>không còn successor, chuỗi dừng"]

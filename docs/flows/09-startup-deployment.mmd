@@ -1,0 +1,36 @@
+
+sequenceDiagram
+  autonumber
+  participant Op as Operator / Dev Machine
+  participant DC as Docker Compose (Homelab)
+  participant PG as ratewatch-postgres
+  participant RD as ratewatch-redis
+  participant BE as ratewatch-backend
+  participant EXT as open.er-api.com / Supabase
+
+  Op->>DC: docker compose up -d
+  DC->>PG: Start postgres:17
+  PG->>PG: Healthcheck (pg_isready)
+  DC->>RD: Start redis:7.4
+  RD->>RD: Healthcheck (redis-cli ping)
+
+  Note over DC,BE: Backend depends_on PostgreSQL and Redis with condition: service_healthy
+
+  DC->>BE: Start backend (SPRING_PROFILES_ACTIVE=prod)
+  BE->>PG: Flyway migrate (V1__init.sql)
+  BE->>PG: Hibernate validate
+  BE->>BE: ApplicationReadyEvent
+  BE->>BE: Scheduler bootstrap() -> immediate tick
+
+  opt RATE_SYNC_ENABLED=true
+    BE->>EXT: GET /latest/USD
+    EXT-->>BE: Rates or error
+    Note over BE,EXT: Retry/backoff handled by scheduler
+    BE->>PG: INSERT rate_history if fetched_at is newer
+
+    opt REALTIME_ENABLED=true
+      BE->>EXT: Supabase upsert after commit
+    end
+  end
+
+  Note over Op,BE: Access via SSH tunnel: 127.0.0.1:5432 / 6379 / 8081<br/>All ports bind to loopback only

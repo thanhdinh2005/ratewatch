@@ -1,0 +1,36 @@
+sequenceDiagram
+    autonumber
+    participant U as FetchRateUseCase
+    participant EV as Spring event bus
+    participant L as RateTickListener
+    participant P as RateTickPublisher
+    participant SB as Supabase PostgREST
+
+    U->>EV: publishEvent(RatePersisted(LatestRate.from(entity)))
+    Note over U,EV: trong @Transactional, chưa commit
+    EV-->>L: AFTER_COMMIT (fallbackExecution=false)
+    Note over L: chỉ chạy khi có transaction commit
+    L->>L: realtimeProperties.enabled()?
+    alt disabled
+        L-->>L: log debug rate_realtime.disabled, return
+    else enabled
+        L->>P: publish(event.rate(), Instant.now())
+        P->>P: enabled()? (kill switch lần 2)
+        P->>P: RateTick.from(rate, now)<br/>id='latest', updated_at=now
+        P->>SB: POST {SUPABASE_URL}/rest/v1/{table}
+        Note over P,SB: headers: apikey, Authorization Bearer serviceKey,<br/>Prefer: resolution=merge-duplicates,return=minimal
+        alt 2xx
+            SB-->>P: response rỗng
+            P->>P: log rate_realtime.sent
+            P-->>L: return bình thường
+        else RestClientResponseException (4xx/5xx)
+            SB-->>P: lỗi HTTP
+            P->>P: log warn rate_realtime.rejected (status, body)
+            P-->>L: return bình thường (không ném)
+        else RestClientException (timeout/connect/decode)
+            P->>P: log warn rate_realtime.unavailable (kind)
+            P-->>L: return bình thường (không ném)
+        end
+        L->>L: log rate_realtime.sent hoặc catch RuntimeException -> log rate_realtime.failed
+        Note over L: transaction đã commit nên lỗi ở đây không rollback dữ liệu
+    end
