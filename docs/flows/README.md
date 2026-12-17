@@ -5,6 +5,9 @@ Mỗi flow là một file `.mmd` riêng để có thể render trực tiếp (VS
 Mermaid extension, mermaid.live, `mmdc`, ...). Mô tả ngắn và nguồn tham chiếu
 được ghi ở file này.
 
+Sơ đồ kiến trúc tổng thể (các thành phần và hướng giao tiếp) nằm ở
+[`../system-overview.md`](../system-overview.md).
+
 ## Quy ước
 
 - Sơ đồ mô tả **code hiện tại**, không mô tả scope tương lai.
