@@ -3,6 +3,7 @@ package com.ratewatch.backend.api.controller;
 import com.ratewatch.backend.api.dto.*;
 import com.ratewatch.backend.api.error.AppException;
 import com.ratewatch.backend.api.error.ErrorCode;
+import com.ratewatch.backend.config.AttributionProperties;
 import com.ratewatch.backend.usecase.GetLatestRateUseCase;
 import com.ratewatch.backend.usecase.GetRateHistoryUseCase;
 import com.ratewatch.backend.usecase.UseCaseException;
@@ -23,93 +24,104 @@ import java.util.Set;
 @RequestMapping("/rates")
 @RequiredArgsConstructor
 public class RateController {
-    private final GetLatestRateUseCase getLatestRateUseCase;
-    private final GetRateHistoryUseCase getRateHistoryUseCase;
+  private final GetLatestRateUseCase getLatestRateUseCase;
+  private final GetRateHistoryUseCase getRateHistoryUseCase;
+  private final AttributionProperties attributionProperties;
 
-    @GetMapping("/latest")
-    public ResponseEntity<AppResponse<LatestRateHistoryResponse>> getLatestHistory() {
-        try {
-            LatestRateResult result = getLatestRateUseCase.execute();
-            return ResponseEntity.ok(AppResponse.success(from(result)));
-        } catch (UseCaseException e) {
-            throw mapUseCaseException(e);
-        }
+  @GetMapping("/latest")
+  public ResponseEntity<AppResponse<LatestRateHistoryResponse>> getLatestHistory() {
+    try {
+      LatestRateResult result = getLatestRateUseCase.execute();
+      return ResponseEntity.ok(AppResponse.success(from(result)));
+    } catch (UseCaseException e) {
+      throw mapUseCaseException(e);
     }
+  }
 
-    @GetMapping("/history")
-    public ResponseEntity<PageResponse<RateHistoryResponse>> getHistory(
-        @ModelAttribute HistoryFilter filter
-    ) {
-        validateApiFilter(filter);
+  @GetMapping("/history")
+  public ResponseEntity<PageResponse<RateHistoryResponse>> getHistory(
+    @ModelAttribute HistoryFilter filter
+  ) {
+    validateApiFilter(filter);
 
-        RateHistoryQuery query = toQuery(filter);
+    RateHistoryQuery query = toQuery(filter);
 
-        try {
-            RateHistoryPageResult result = getRateHistoryUseCase.execute(query);
-            return ResponseEntity.ok(toPageResponse(result));
-        } catch (UseCaseException e) {
-            throw mapUseCaseException(e);
-        }
+    try {
+      RateHistoryPageResult result = getRateHistoryUseCase.execute(query);
+      return ResponseEntity.ok(toPageResponse(result));
+    } catch (UseCaseException e) {
+      throw mapUseCaseException(e);
     }
+  }
 
-    private RateHistoryQuery toQuery(HistoryFilter filter) {
-        return RateHistoryQuery.of(
-            filter.getFrom(),
-            filter.getTo(),
-            filter.getPageNo(),
-            filter.getPageSize(),
-            filter.getSortBy(),
-            filter.getSortDir().name()
-        );
-    }
+  @GetMapping("/attribution")
+  public ResponseEntity<AppResponse<AttributionResponse>> getAttribution() {
+    return ResponseEntity.ok(
+      AppResponse.success(
+        new AttributionResponse(
+          attributionProperties.text(),
+          attributionProperties.url())));
+  }
 
-    private PageResponse<RateHistoryResponse> toPageResponse(RateHistoryPageResult result) {
-        return PageResponse.<RateHistoryResponse>builder()
-            .content(result.getContent().stream()
-                .map(this::toHistoryResponse)
-                .toList())
-            .pageNo(result.getPageNo())
-            .pageSize(result.getPageSize())
-            .totalElements(result.getTotalElements())
-            .totalPages(result.getTotalPages())
-            .first(result.isFirst())
-            .last(result.isLast())
-            .empty(result.isEmpty())
-            .build();
-    }
+  // Private helpers method
+  private RateHistoryQuery toQuery(HistoryFilter filter) {
+    return RateHistoryQuery.of(
+      filter.getFrom(),
+      filter.getTo(),
+      filter.getPageNo(),
+      filter.getPageSize(),
+      filter.getSortBy(),
+      filter.getSortDir().name()
+    );
+  }
 
-    private RateHistoryResponse toHistoryResponse(com.ratewatch.backend.usecase.dto.RateHistoryItem item) {
-        return new RateHistoryResponse(
-            item.usdToVnd(),
-            item.eurToVnd(),
-            item.fetchedAt()
-        );
-    }
+  private PageResponse<RateHistoryResponse> toPageResponse(RateHistoryPageResult result) {
+    return PageResponse.<RateHistoryResponse>builder()
+      .content(result.getContent().stream()
+        .map(this::toHistoryResponse)
+        .toList())
+      .pageNo(result.getPageNo())
+      .pageSize(result.getPageSize())
+      .totalElements(result.getTotalElements())
+      .totalPages(result.getTotalPages())
+      .first(result.isFirst())
+      .last(result.isLast())
+      .empty(result.isEmpty())
+      .build();
+  }
 
-    private LatestRateHistoryResponse from(LatestRateResult result) {
-        return new LatestRateHistoryResponse(
-            result.usdToVnd(),
-            result.eurToVnd(),
-            result.fetchedAt(),
-            result.nextUpdateAt()
-        );
-    }
+  private RateHistoryResponse toHistoryResponse(com.ratewatch.backend.usecase.dto.RateHistoryItem item) {
+    return new RateHistoryResponse(
+      item.usdToVnd(),
+      item.eurToVnd(),
+      item.fetchedAt()
+    );
+  }
 
-    private void validateApiFilter(HistoryFilter filter) {
-        if (filter.getSortDir() == null) {
-            throw new AppException(ErrorCode.INVALID_SORT_DIRECTION);
-        }
-    }
+  private LatestRateHistoryResponse from(LatestRateResult result) {
+    return new LatestRateHistoryResponse(
+      result.usdToVnd(),
+      result.eurToVnd(),
+      result.fetchedAt(),
+      result.nextUpdateAt()
+    );
+  }
 
-    private AppException mapUseCaseException(UseCaseException e) {
-        ErrorCode errorCode = switch (e.getCode()) {
-            case "INVALID_DATE_RANGE" -> ErrorCode.INVALID_DATE_RANGE;
-            case "INVALID_PAGINATION" -> ErrorCode.INVALID_PAGINATION;
-            case "INVALID_SORT_FIELD" -> ErrorCode.INVALID_SORT_FIELD;
-            case "INVALID_SORT_DIRECTION" -> ErrorCode.INVALID_SORT_DIRECTION;
-            case "RATE_HISTORY_NOT_FOUND" -> ErrorCode.RATE_HISTORY_NOT_FOUND;
-            default -> ErrorCode.INTERNAL_ERROR;
-        };
-        return new AppException(errorCode);
+  private void validateApiFilter(HistoryFilter filter) {
+    if (filter.getSortDir() == null) {
+      throw new AppException(ErrorCode.INVALID_SORT_DIRECTION);
     }
+  }
+
+  private AppException mapUseCaseException(UseCaseException e) {
+    ErrorCode errorCode = switch (e.getCode()) {
+      case "INVALID_DATE_RANGE" -> ErrorCode.INVALID_DATE_RANGE;
+      case "INVALID_PAGINATION" -> ErrorCode.INVALID_PAGINATION;
+      case "INVALID_SORT_FIELD" -> ErrorCode.INVALID_SORT_FIELD;
+      case "INVALID_SORT_DIRECTION" -> ErrorCode.INVALID_SORT_DIRECTION;
+      case "RATE_HISTORY_NOT_FOUND" -> ErrorCode.RATE_HISTORY_NOT_FOUND;
+      default -> ErrorCode.INTERNAL_ERROR;
+    };
+    return new AppException(errorCode);
+  }
 }

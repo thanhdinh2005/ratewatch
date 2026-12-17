@@ -116,6 +116,10 @@ app:
     # exactly one row (`id = 'latest'`); see the schema note in RateTick.
     table: rate_tick
 
+  attribution:
+    text: Rates By Exchange Rate API
+    url: https://www.exchangerate-api.com
+
 logging:
   level:
     root: INFO
