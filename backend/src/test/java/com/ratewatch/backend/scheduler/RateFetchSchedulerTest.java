@@ -5,6 +5,7 @@ import com.ratewatch.backend.config.RetryPolicy;
 import com.ratewatch.backend.config.RetryProperties;
 import com.ratewatch.backend.config.ScheduleProperties;
 import com.ratewatch.backend.entity.RateHistory;
+import com.ratewatch.backend.metrics.RateWatchMetrics;
 import com.ratewatch.backend.repository.RateHistoryRepository;
 import com.ratewatch.backend.usecase.FetchRateUseCase;
 import com.ratewatch.backend.usecase.SyncResult;
@@ -61,6 +62,9 @@ class RateFetchSchedulerTest {
   @Mock
   private TaskScheduler taskScheduler;
 
+  @Mock
+  private RateWatchMetrics metrics;
+
   private RateFetchScheduler scheduler;
 
   @BeforeEach
@@ -73,33 +77,38 @@ class RateFetchSchedulerTest {
   private RateFetchScheduler schedulerWith(int maxAttempts) {
     Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
     ScheduleProperties schedule = new ScheduleProperties(
-        true,
-        Duration.ofHours(1),   // fallback
-        Duration.ofMinutes(1), // min
-        Duration.ofHours(24)); // max
+      true,
+      Duration.ofHours(1),   // fallback
+      Duration.ofMinutes(1), // min
+      Duration.ofHours(24)); // max
     RetryProperties retry = new RetryProperties(
-        maxAttempts,
-        Duration.ofSeconds(30),
-        2.0,
-        Duration.ofMinutes(30),
-        0.0);                  // no jitter: instants stay exact
+      maxAttempts,
+      Duration.ofSeconds(30),
+      2.0,
+      Duration.ofMinutes(30),
+      0.0);                  // no jitter: instants stay exact
     return new RateFetchScheduler(
-        fetchRateUseCase,
-        rateHistoryRepository,
-        taskScheduler,
-        clock,
-        schedule,
-        new RetryPolicy(retry));
+      fetchRateUseCase,
+      rateHistoryRepository,
+      taskScheduler,
+      clock,
+      schedule,
+      new RetryPolicy(retry),
+      metrics);
   }
 
-  /** Every instant handed to the TaskScheduler so far, in call order. */
+  /**
+   * Every instant handed to the TaskScheduler so far, in call order.
+   */
   private List<Instant> scheduledAt() {
     ArgumentCaptor<Instant> instants = ArgumentCaptor.forClass(Instant.class);
     verify(taskScheduler, atLeastOnce()).schedule(any(Runnable.class), instants.capture());
     return instants.getAllValues();
   }
 
-  /** The task scheduled by call {@code index} (0 is the bootstrap tick). */
+  /**
+   * The task scheduled by call {@code index} (0 is the bootstrap tick).
+   */
   private Runnable tickAt(int index) {
     ArgumentCaptor<Runnable> tasks = ArgumentCaptor.forClass(Runnable.class);
     verify(taskScheduler, atLeastOnce()).schedule(tasks.capture(), any(Instant.class));
@@ -108,10 +117,10 @@ class RateFetchSchedulerTest {
 
   private static RateHistory historyWithNextUpdate(Instant nextUpdateAt) {
     return RateHistory.create(
-        new BigDecimal("25779.206142"),
-        new BigDecimal("0.911134"),
-        NOW,
-        nextUpdateAt);
+      new BigDecimal("25779.206142"),
+      new BigDecimal("0.911134"),
+      NOW,
+      nextUpdateAt);
   }
 
   // -------------------------------------------------------------------- tests
@@ -120,7 +129,7 @@ class RateFetchSchedulerTest {
   void schedulesTheNextRunAtTheProvidersNextUpdate() {
     given(fetchRateUseCase.execute()).willReturn(SyncResult.saved(NOW));
     given(rateHistoryRepository.findTopByOrderByFetchedAtDesc())
-        .willReturn(Optional.of(historyWithNextUpdate(NOW.plus(Duration.ofHours(1)))));
+      .willReturn(Optional.of(historyWithNextUpdate(NOW.plus(Duration.ofHours(1)))));
 
     scheduler.bootstrap();   // schedule #1 at NOW
     tickAt(0).run();         // SAVED -> next run from the DB
@@ -131,7 +140,7 @@ class RateFetchSchedulerTest {
   @Test
   void schedulesARetryWithBackoffWhenTheFailureIsTransient() {
     given(fetchRateUseCase.execute())
-        .willThrow(RateApiException.transport("simulated timeout", new RuntimeException("net")));
+      .willThrow(RateApiException.transport("simulated timeout", new RuntimeException("net")));
 
     scheduler.bootstrap();
     tickAt(0).run();
@@ -143,7 +152,7 @@ class RateFetchSchedulerTest {
   @Test
   void schedulesAFallbackWhenTheFailureIsPermanent() {
     given(fetchRateUseCase.execute())
-        .willThrow(RateApiException.providerRejected("quota-reached"));
+      .willThrow(RateApiException.providerRejected("quota-reached"));
 
     scheduler.bootstrap();
     tickAt(0).run();
@@ -151,8 +160,8 @@ class RateFetchSchedulerTest {
     // A permanent failure must not retry, but must not stop the loop either:
     // the next normal tick is the fallback delay.
     assertThat(scheduledAt())
-        .as("a permanent failure must still leave one scheduled successor")
-        .containsExactly(NOW, NOW.plus(Duration.ofHours(1)));
+      .as("a permanent failure must still leave one scheduled successor")
+      .containsExactly(NOW, NOW.plus(Duration.ofHours(1)));
   }
 
   @Test
@@ -160,28 +169,28 @@ class RateFetchSchedulerTest {
     scheduler = schedulerWith(1); // one retry allowed, then give up
 
     given(fetchRateUseCase.execute())
-        .willThrow(RateApiException.transport("simulated timeout", new RuntimeException("net")));
+      .willThrow(RateApiException.transport("simulated timeout", new RuntimeException("net")));
 
     scheduler.bootstrap();
     tickAt(0).run(); // failure 1 -> retry at +30s, counter now 1
     tickAt(1).run(); // failure 2 -> limit reached -> must fall back
 
     assertThat(scheduledAt())
-        .as("exhausted retries must fall back, not stop the scheduler")
-        .containsExactly(
-            NOW,
-            NOW.plus(Duration.ofSeconds(30)),
-            NOW.plus(Duration.ofHours(1)));
+      .as("exhausted retries must fall back, not stop the scheduler")
+      .containsExactly(
+        NOW,
+        NOW.plus(Duration.ofSeconds(30)),
+        NOW.plus(Duration.ofHours(1)));
   }
 
   @Test
   void resettingAfterASuccessMakesTheNextFailureStartFromTheInitialDelay() {
     given(fetchRateUseCase.execute())
-        .willThrow(RateApiException.transport("first", new RuntimeException("net")))
-        .willReturn(SyncResult.saved(NOW))
-        .willThrow(RateApiException.transport("second", new RuntimeException("net")));
+      .willThrow(RateApiException.transport("first", new RuntimeException("net")))
+      .willReturn(SyncResult.saved(NOW))
+      .willThrow(RateApiException.transport("second", new RuntimeException("net")));
     given(rateHistoryRepository.findTopByOrderByFetchedAtDesc())
-        .willReturn(Optional.of(historyWithNextUpdate(NOW.plus(Duration.ofHours(1)))));
+      .willReturn(Optional.of(historyWithNextUpdate(NOW.plus(Duration.ofHours(1)))));
 
     scheduler.bootstrap();
     tickAt(0).run(); // FAILED -> retry at +30s
@@ -189,8 +198,8 @@ class RateFetchSchedulerTest {
     tickAt(2).run(); // FAILED -> back to the initial delay, not 60s
 
     assertThat(scheduledAt()).last()
-        .as("the failure after a success must use the initial delay again")
-        .isEqualTo(NOW.plus(Duration.ofSeconds(30)));
+      .as("the failure after a success must use the initial delay again")
+      .isEqualTo(NOW.plus(Duration.ofSeconds(30)));
   }
 
   /**
@@ -213,16 +222,16 @@ class RateFetchSchedulerTest {
   @MockitoSettings(strictness = Strictness.LENIENT)
   void treatsAUniqueViolationAsASkippedSyncInsteadOfAFailure() {
     given(fetchRateUseCase.execute())
-        .willThrow(new DataIntegrityViolationException(
-            "duplicate key value violates unique constraint \"uq_rate_history_fetched_at\""));
+      .willThrow(new DataIntegrityViolationException(
+        "duplicate key value violates unique constraint \"uq_rate_history_fetched_at\""));
     given(rateHistoryRepository.findTopByOrderByFetchedAtDesc())
-        .willReturn(Optional.of(historyWithNextUpdate(NOW.plus(Duration.ofHours(2)))));
+      .willReturn(Optional.of(historyWithNextUpdate(NOW.plus(Duration.ofHours(2)))));
 
     scheduler.bootstrap();
     tickAt(0).run();
 
     assertThat(scheduledAt())
-        .as("a duplicate is a no-op: follow the provider schedule, do not retry, do not fall back")
-        .containsExactly(NOW, NOW.plus(Duration.ofHours(2)));
+      .as("a duplicate is a no-op: follow the provider schedule, do not retry, do not fall back")
+      .containsExactly(NOW, NOW.plus(Duration.ofHours(2)));
   }
 }

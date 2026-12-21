@@ -4,6 +4,7 @@ import com.ratewatch.backend.client.RateApiException;
 import com.ratewatch.backend.config.RetryPolicy;
 import com.ratewatch.backend.config.ScheduleProperties;
 import com.ratewatch.backend.entity.RateHistory;
+import com.ratewatch.backend.metrics.RateWatchMetrics;
 import com.ratewatch.backend.repository.RateHistoryRepository;
 import com.ratewatch.backend.usecase.FetchRateUseCase;
 import com.ratewatch.backend.usecase.SyncResult;
@@ -50,6 +51,7 @@ public class RateFetchScheduler {
   private final ScheduleProperties scheduleProperties;
   private final RetryPolicy retryPolicy;
   private int consecutiveFailures = 0;
+  private final RateWatchMetrics metrics;
 
   @EventListener(ApplicationReadyEvent.class)
   public void bootstrap() {
@@ -74,6 +76,7 @@ public class RateFetchScheduler {
     SyncResult result = null;
     String outcome = "FAILED";
     Instant nextRunAt = null;
+    String failureKind = null;
 
     try {
       result = fetchRateUseCase.execute();
@@ -81,6 +84,7 @@ public class RateFetchScheduler {
       consecutiveFailures = 0;
 
     } catch (RateApiException e) {
+      failureKind = e.getKind().name();
       Instant now = clock.instant();
 
       Duration retryDelay =
@@ -106,6 +110,7 @@ public class RateFetchScheduler {
       log.warn("rate_scheduler.skipped ");
     } catch (Exception e) {
       // Unexpected application failure: do not retry blindly.
+      failureKind = "unexpected";
       log.error("rate_scheduler.unexpected_failure", e);
 
       consecutiveFailures = 0;
@@ -120,13 +125,24 @@ public class RateFetchScheduler {
       }
 
       scheduleNextRun(nextRunAt);
+      metrics.recordNextRun(nextRunAt);
+
+      Instant finishedAt = clock.instant();
+      Duration elapsed = Duration.between(startedAt, finishedAt);
+
+      metrics.recordAttempt(outcome, elapsed);
+      if (failureKind != null) {
+        metrics.recordFailure(failureKind);
+      } else if (result != null) {
+        metrics.recordSuccess(result.fetchedAt());
+      }
 
       log.info(
         "rate_scheduler.tick outcome={} fetchedAt={} nextRunAt={} durationMs={}",
         outcome,
         result != null ? result.fetchedAt() : null,
         nextRunAt,
-        Duration.between(startedAt, clock.instant()).toMillis()
+        elapsed.toMillis()
       );
     }
   }
