@@ -1,0 +1,16 @@
+# Prometheus config for the production simulation (docker-compose.prod.yaml).
+#
+# Difference from monitoring/prometheus.yml: the backend is a container in the
+# same compose network here, so the target is the service name, not the host.
+# "localhost" would resolve to the Prometheus container itself, and
+# host.docker.internal is only needed when the backend runs outside compose.
+global:
+  scrape_interval: 15s
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: ratewatch-backend
+    metrics_path: /api/actuator/prometheus
+    static_configs:
+      - targets: ["backend:8081"]

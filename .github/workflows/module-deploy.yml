@@ -77,23 +77,64 @@ jobs:
           echo "Starting backend..."
           docker compose up -d backend
 
-          echo "Waiting for backend container to be running..."
+          # A deploy is successful when the app ANSWERS HTTP, not when the
+          # container is "running". A container can be up while Spring is still
+          # booting, while Flyway has already failed, or while a health
+          # indicator (Postgres, Redis) reports DOWN.
+          #
+          # The probe hits the same endpoint Prometheus scrapes, through the
+          # same context path (/api), so green here means "this app serves".
+          #
+          # 60 x 3s = 180s. On a 1 vCPU box Spring took ~15s from container
+          # start to the first successful probe in the prod simulation; the
+          # extra headroom covers a cold image pull and a slow disk.
+          HEALTH_URL="http://127.0.0.1:${APP_PORT:-8081}/api/actuator/health"
+          MAX_ATTEMPTS=60
+          SLEEP_SECONDS=3
+          attempt=0
+          healthy=0
 
-          for i in {1..15}; do
-            if docker ps --filter "name=backend" --filter "status=running" --format '{{.Names}}' | grep -q backend; then
-              echo "Backend container is running."
+          echo "Waiting for backend to answer $HEALTH_URL ..."
+
+          while [ "$attempt" -lt "$MAX_ATTEMPTS" ]; do
+            attempt=$((attempt + 1))
+
+            # "none" when the compose file declares no healthcheck at all:
+            # that is not a failure by itself, the HTTP probe still decides.
+            health_status=$(docker inspect \
+              --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' \
+              backend 2>/dev/null || echo "missing")
+
+            if [ "$health_status" = "unhealthy" ]; then
+              echo "::error::backend reported unhealthy on attempt $attempt"
               break
             fi
 
-            if [ "$i" -eq 15 ]; then
-              echo "Backend container did not start in time."
-              docker compose logs backend --tail=100
-              exit 1
+            if curl -fsS --max-time 5 "$HEALTH_URL"; then
+              echo ""
+              echo "Backend is serving (container health: $health_status)."
+              healthy=1
+              break
             fi
 
-            echo "Attempt $i/15: not running yet, retrying..."
-            sleep 2
+            echo "Attempt $attempt/$MAX_ATTEMPTS: health=$health_status, no answer yet"
+            sleep "$SLEEP_SECONDS"
           done
+
+          if [ "$healthy" -ne 1 ]; then
+            echo "::error::Backend did not answer $HEALTH_URL within $((MAX_ATTEMPTS * SLEEP_SECONDS))s"
+            echo "--- container state ---"
+            docker inspect \
+              --format 'status={{.State.Status}} health={{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}} restarts={{.RestartCount}} exit={{.State.ExitCode}}' \
+              backend || true
+            echo "--- last 100 log lines ---"
+            docker compose logs backend --tail=100 || true
+            echo ""
+            echo "The previous version was stopped before this one started."
+            echo "Roll back with module-docker-retag.yml, or manually:"
+            echo "  APP_VERSION=<previous> docker compose up -d backend"
+            exit 1
+          fi
 
           echo "Cleaning unused images..."
           docker image prune -f
