@@ -37,7 +37,7 @@ output thật lấy từ `PrometheusMeterRegistry.scrape()`, không phải suy �
 |---|---|---|---|---|
 | `ratewatch_sync_attempts_total` | counter | `outcome` | lần | 4 giá trị: `saved`, `skipped`, `failed`, `skipped_duplicate` |
 | `ratewatch_sync_failures_total` | counter | `kind` | lần | 5 giá trị, khớp `RateApiFailureKind` |
-| `ratewatch_sync_duration_seconds` | timer | — | giây | chỉ có `_count`, `_sum`, `_max` (xem §6) |
+| `ratewatch_sync_duration_seconds` | timer | — | giây | có `_count`, `_sum`, `_max`, và `_bucket{le=...}` vì histogram đã bật (xem §6) |
 | `ratewatch_sync_last_success_timestamp` | gauge | — | epoch giây | lần sync **không lỗi** gần nhất |
 | `ratewatch_sync_source_updated_timestamp` | gauge | — | epoch giây | `time_last_update_unix` của provider |
 | `ratewatch_sync_next_run_timestamp` | gauge | — | epoch giây | lần tick kế tiếp đã lên lịch |
@@ -60,6 +60,10 @@ Hai chi tiết dễ làm bạn tưởng metric sai: gauge in ra dạng khoa họ
 (`1.7977284E9`) chứ không phải `1797728400` — cùng một giá trị; và mọi nhãn
 trong allow-list đều xuất hiện với giá trị `0.0` ngay từ đầu, vì counter được
 đăng ký lúc khởi động chứ không phải lúc tăng lần đầu.
+
+Chi tiết thứ ba chỉ xuất hiện sau khi bật histogram: timer còn sinh ra một loạt
+series `ratewatch_sync_duration_seconds_bucket{le="..."}`. Đó là chất liệu để
+tính phân vị, không phải metric mới — xem §6.
 
 ## 3. Vì sao chọn đúng những metric này (và cố tình bỏ gì)
 
@@ -153,7 +157,8 @@ flowchart LR
    `/api/actuator/prometheus`. Phía Prometheus: `monitoring/prometheus.yml`,
    scrape 30s, retention 15 ngày.
 4. **ĐỌC** — PromQL. Counter dùng `rate()` (không đọc giá trị tuyệt đối, vì
-   restart làm counter về 0); gauge dùng trực tiếp; timer chỉ có count/sum/max.
+   restart làm counter về 0); gauge dùng trực tiếp; timer có count/sum/max cho
+   trung bình và có `_bucket` cho phân vị (histogram đã bật — xem §6).
 
 **Bẫy mạng đã từng gặp:** Prometheus chạy trong container, backend chạy trên
 host. `targets: ["localhost:8081"]` trong container là chính container đó →
@@ -191,20 +196,34 @@ rate(ratewatch_sync_duration_seconds_sum[5m])
 rate(ratewatch_sync_duration_seconds_count[5m])
 ```
 
-`histogram_quantile()` cho p95 hiện **không** dùng được: timer chưa bật
-percentile histogram nên không có bucket `_bucket{le=...}`, chỉ có count/sum/max.
-Muốn p95 thì bật:
+**Bẫy khi biến hai query thời gian thành alert:** gauge khởi tạo bằng `0`, không
+phải NaN. Trước lần sync thành công đầu tiên,
+`time() - ratewatch_sync_last_success_timestamp` ra cỡ 57 năm, nên một alert
+viết ngây thơ sẽ bắn ngay sau khi deploy — và bắn lại sau mỗi lần restart, cho
+tới lần tick đầu. `next_run` cũng vậy trước khi tick đầu tiên được lên lịch.
+Guard đủ dùng:
 
-```yaml
-management:
-  metrics:
-    distribution:
-      percentiles-histogram:
-        ratewatch.sync.duration: true
+```promql
+(time() - ratewatch_sync_last_success_timestamp > 7200)
+  and (ratewatch_sync_last_success_timestamp > 0)
 ```
 
-Không bật mặc định vì mỗi bucket là thêm series, và với 1 tick/ngày thì p95
-không đổi quyết định gì — mean + max là đủ.
+**p95 dùng được.** Histogram đã bật cho đúng timer này ở
+`application.yaml:48-51` nên scrape có `_bucket{le=...}`:
+
+```promql
+histogram_quantile(0.95,
+  sum by (le) (rate(ratewatch_sync_duration_seconds_bucket[5m])))
+```
+
+Giá phải trả: mỗi bucket là thêm một series (Prometheus client mặc định sinh
+khoảng 12 bucket cho một timer) — với đúng một timer thì không đáng kể, nhưng
+đừng bật cho cả chục timer mà không ai query. Tắt flag đó thì query trên trả
+rỗng và phải quay lại mean + max.
+
+> Ghi chú lịch sử: bản trước của file này viết "p95 không dùng được" — đúng ở
+> thời điểm đó, sai kể từ commit bật histogram. Nếu p95 trả "No data", kiểm tra
+> flag này trước khi nghi Prometheus.
 
 ## 7. Thêm một metric mới: checklist 5 bước
 

@@ -62,6 +62,12 @@ app:
     connect-timeout: 3s
     read-timeout: 10s
 
+  failure-sim:
+    # Only read by client/MockRateApiClient, which only exists under the
+    # `failure-sim` profile. Default SUCCESS on purpose: a forgotten profile
+    # must not silently inject faults into a healthy run.
+    mode: ${FAILURE_SIM_MODE:SUCCESS}
+
   schedule:
     # Off in tests (see application-test.yaml): a tick in @SpringBootTest would
     # call the real provider and write a row into the test database.

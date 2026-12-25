@@ -1,0 +1,71 @@
+# =============================================================================
+# RateWatch — load testing sidecar (k6). Separate file, separate project.
+#
+# Why it is not a service in docker-compose.prod.yaml:
+#   - that file stays exactly what production runs, so nothing in it exists
+#     only for testing;
+#   - this project is named `ratewatch-perf`, so `docker compose down` here
+#     never touches prod containers, networks or volumes, and `up` on the VPS
+#     can never start a load generator by accident;
+#   - CI never learns this file exists (module-deploy.yml only touches
+#     docker-compose.prod.yaml).
+#
+# It joins the prod stack's network and talks to `backend:8081` directly.
+# Publishing a port would not help: the prod file binds 127.0.0.1, and a
+# container cannot reach a loopback-only port through the host gateway.
+#
+# Usage — the prod stack must already be up and healthy:
+#
+#   docker compose -f docker-compose.prod.yaml up -d postgres redis backend
+#   docker compose -f perf/docker-compose.perf.yaml run --rm k6
+#
+# Tune the size of the load per run, no file edits:
+#
+#   ... run --rm -e RATE=100 -e DURATION=2m -e TAG=find-break k6
+#
+# The workload itself (which endpoints, in what proportion) is fixed in
+# load.js. There is deliberately no mode switch: a run must not be able to
+# measure one endpoint while claiming to measure another.
+#
+# Keep Prometheus out of the target: it costs ~320 MiB on a 2 GiB box, which
+# is exactly the margin a memory-sensitive measurement is trying to observe.
+# =============================================================================
+name: ratewatch-perf
+
+services:
+  k6:
+    image: grafana/k6:0.58.0
+
+    # Deliberately NOT cpuset-pinned like the prod services: a generator on the
+    # core it is measuring takes the resource it is supposed to size. No pin =
+    # clients arrive from outside the box, which is the real topology.
+    mem_limit: 192m
+    cpus: 2
+
+    environment:
+      BASE_URL: ${K6_BASE_URL:-http://backend:8081/api}
+      RATE: ${K6_RATE:-20}
+      DURATION: ${K6_DURATION:-2m}
+      TAG: ${K6_TAG:-run}
+    volumes:
+      - ./load.js:/scripts/load.js:ro
+      # k6 runs as uid 12345 in the image, so this host dir must be writable:
+      #   mkdir -p perf/results && chmod 777 perf/results
+      - ./results:/results
+    command: ["run", "/scripts/load.js"]
+
+    networks:
+      - prod
+
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  prod:
+    external: true
+    # Compose names a stack's default network <project>_default. Override when
+    # the VPS project is named differently: PERF_NETWORK=ratewatch_default
+    name: ${PERF_NETWORK:-ratewatch-prod_default}

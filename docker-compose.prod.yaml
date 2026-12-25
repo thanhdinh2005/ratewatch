@@ -132,7 +132,13 @@ services:
     env_file:
       - .env
     environment:
-      SPRING_PROFILES_ACTIVE: prod
+      # Overridable so the failure-sim profile (US-09) can be layered on for a
+      # fault-injection run without editing this file:
+      #   SPRING_PROFILES_ACTIVE=prod,failure-sim FAILURE_SIM_MODE=TRANSPORT \
+      #   docker compose -f docker-compose.prod.yaml up -d --force-recreate backend
+      # Defaults are exactly what production runs: real client, SUCCESS mode.
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      FAILURE_SIM_MODE: ${FAILURE_SIM_MODE:-SUCCESS}
       APP_PORT: 8081
       DB_HOST: postgres
       DB_PORT: 5432
