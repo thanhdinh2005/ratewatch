@@ -33,18 +33,22 @@ spring:
       timeout: 2s
 
 server:
+  port: ${APP_PORT}
   servlet:
     context-path: /api
     max-swallow-size: -1
     connection-timeout: 20s
     keep-alive-timeout: 30s
 
-
 management:
   endpoints:
     web:
       exposure:
         include: health,info,prometheus
+  metrics:
+    distribution:
+      percentiles-histogram:
+        ratewatch.sync.duration: true
 
 app:
   cors:
@@ -57,6 +61,12 @@ app:
     # still guaranteeing the call cannot hang forever.
     connect-timeout: 3s
     read-timeout: 10s
+
+  failure-sim:
+    # Only read by client/MockRateApiClient, which only exists under the
+    # `failure-sim` profile. Default SUCCESS on purpose: a forgotten profile
+    # must not silently inject faults into a healthy run.
+    mode: ${FAILURE_SIM_MODE:SUCCESS}
 
   schedule:
     # Off in tests (see application-test.yaml): a tick in @SpringBootTest would

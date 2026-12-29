@@ -267,9 +267,25 @@ realtime -> {cache} (value types only)
 - [ ] Exact Postgres schema for rate history (draft exists in
   `V1__init.sql`, confirm before extending)
 - [ ] Exact Supabase trigger-table schema (keep minimal)
-- [ ] Retry/backoff parameters (max attempts, delay strategy)
-- [ ] Exact mechanism for simulating failure (env flag toggling the
-  client, or a local mock server - decide and document here)
+- [x] Retry/backoff parameters (max attempts, delay strategy). **Decided:
+  reschedule, never sleep.** `app.retry` in `application.yaml`:
+  `max-attempts: 5`, `initial-delay: 30s`, `multiplier: 2.0`,
+  `max-delay: 30m`, `jitter-factor: 0.1`. `RetryPolicy.nextDelay()` returns
+  `null` once `consecutiveFailures >= maxAttempts`; the scheduler then resets
+  the counter and waits `app.schedule.fallback-delay` (1h). "Retry" here means
+  "wake up earlier than the provider's next update", never a blocking sleep
+  loop — a sleeping thread would hold the scheduler. Only `TRANSPORT` and
+  `HTTP_STATUS` are retried; a permanent failure goes straight to the fallback
+  delay.
+- [x] Exact mechanism for simulating failure. **Decided: profile + env flag,
+  no mock server.** `SPRING_PROFILES_ACTIVE=failure-sim` swaps in
+  `client/MockRateApiClient` (`@Profile("failure-sim")`, while
+  `RealRateApiClient` is `@Profile("!failure-sim")`, so exactly one bean
+  exists). The mode comes from `app.failure-sim.mode` / `FAILURE_SIM_MODE`:
+  `TRANSPORT`, `HTTP_503`, `PROVIDER_REJECTED`, `INVALID_PAYLOAD`, `SUCCESS`.
+  It is read once at startup and an invalid value fails startup on purpose.
+  A separate mock server was rejected: a second process, port and compose
+  entry just to exercise one branch.
 - [x] Duplicate `fetched_at` policy: fail loudly, `ON CONFLICT DO NOTHING`,
   or `DO UPDATE` (needs an `updated_at` column if you want it observable).
   **Decided: (a) fail loudly.** Belt and braces, on purpose:
@@ -289,7 +305,8 @@ realtime -> {cache} (value types only)
 - [x] Package map in §3.1 confirmed. The only deviation from the original
   arrows are `scheduler -> repository` (US-02 restart recovery) and
   `usecase -> realtime` (event, not call). `cache/` exists; `realtime/` exists
-  as of US-06; `api/` does not exist yet.
+  as of US-06; `api/` exists as of US-07 (`RateController`,
+  `GlobalExceptionHandler`, the `AppResponse`/`ErrorResponse` envelopes).
 - [x] Error model (decided): **two types.** `client/RateApiException` +
   `RateApiFailureKind` describe *cause* and carry no retryability;
   `api/error/*` (`ErrorCode`, `AppException`, `ErrorResponse`,

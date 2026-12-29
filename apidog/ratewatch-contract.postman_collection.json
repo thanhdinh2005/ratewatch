@@ -1,0 +1,603 @@
+{
+  "info": {
+    "_postman_id": "31a57f9f-87ed-40d6-aa17-c93625ecd879",
+    "name": "RateWatch — contract tests (A smoke + B history)",
+    "description": "Run folder A before folder B: A1 sets latestAt/latestUsd used by B3. Environment: base = http://localhost:8081/api",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "A — Smoke",
+      "item": [
+        {
+          "name": "A1 GET /rates/latest",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const b = pm.response.json();",
+                  "",
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "pm.test(\"envelope: success + status\", () => {",
+                  "  pm.expect(b.success).to.eql(true);",
+                  "  pm.expect(b.status).to.eql(200);",
+                  "});",
+                  "",
+                  "pm.test(\"rates dương\", () => {",
+                  "  pm.expect(b.data.usdToVnd).to.be.above(0);",
+                  "  pm.expect(b.data.eurToVnd).to.be.above(0);",
+                  "});",
+                  "",
+                  "pm.test(\"timestamp nguồn không ở tương lai\", () => {",
+                  "  pm.expect(Date.parse(b.data.fetchedAt)).to.be.at.most(Date.now() + 5 * 60 * 1000);",
+                  "});",
+                  "",
+                  "pm.test(\"nextUpdateAt sau fetchedAt\", () => {",
+                  "  pm.expect(Date.parse(b.data.nextUpdateAt)).to.be.above(Date.parse(b.data.fetchedAt));",
+                  "});",
+                  "",
+                  "pm.environment.set(\"latestAt\", b.data.fetchedAt);",
+                  "pm.environment.set(\"latestUsd\", b.data.usdToVnd);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/rates/latest",
+              "host": [
+                "{{base}}/rates/latest"
+              ],
+              "path": []
+            },
+            "description": "Read path + set latestAt/latestUsd"
+          },
+          "response": []
+        },
+        {
+          "name": "A2 GET /actuator/health",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const b = pm.response.json();",
+                  "",
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"status UP\", () => pm.expect(b.status).to.eql(\"UP\"));",
+                  "pm.test(\"có liveness và readiness\", () => {",
+                  "  pm.expect(b.groups).to.include(\"liveness\");",
+                  "  pm.expect(b.groups).to.include(\"readiness\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/actuator/health",
+              "host": [
+                "{{base}}/actuator/health"
+              ],
+              "path": []
+            },
+            "description": "Probes and groups"
+          },
+          "response": []
+        },
+        {
+          "name": "A3 GET /actuator/prometheus",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const t = pm.response.text();",
+                  "const lines = t.split(\"\\n\").filter(l => l.startsWith(\"ratewatch_\"));",
+                  "const families = lines.map(l => l.split(/[{ ]/)[0]);",
+                  "",
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "pm.test(\"image có export metric ratewatch_* (0 dòng = image cũ, cần rebuild)\", () => {",
+                  "  pm.expect(lines.length, \"không có dòng nào bắt đầu bằng ratewatch_ — image cũ?\").to.be.above(0);",
+                  "});",
+                  "",
+                  "pm.test(\"các family bắt buộc tồn tại\", () => {",
+                  "  [\"ratewatch_sync_attempts_total\",",
+                  "   \"ratewatch_sync_duration_seconds_count\",",
+                  "   \"ratewatch_cache_lookups_total\"].forEach(name => {",
+                  "    pm.expect(families, \"thiếu \" + name).to.include(name);",
+                  "  });",
+                  "});",
+                  "",
+                  "pm.test(\"không có label cardinality cao (currency)\", () => {",
+                  "  pm.expect(t).to.not.match(/ratewatch_\\w+\\{[^}]*currency=/);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/actuator/prometheus",
+              "host": [
+                "{{base}}/actuator/prometheus"
+              ],
+              "path": []
+            },
+            "description": "Observability contract: required families, no high-cardinality label"
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "B — History contract",
+      "item": [
+        {
+          "name": "B1 defaults: page 0, size 10, DESC fetchedAt",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const d = pm.response.json();",
+                  "",
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "pm.test(\"Page ở TOP LEVEL, KHÔNG bọc trong data\", () => {",
+                  "  pm.expect(d, \"history trả PageResponse trực tiếp, khác /latest\").to.not.have.property(\"data\");",
+                  "  pm.expect(d).to.have.property(\"content\");",
+                  "});",
+                  "",
+                  "pm.test(\"Page envelope đủ 8 field\", () => {",
+                  "  [\"content\",\"empty\",\"first\",\"last\",\"pageNo\",\"pageSize\",\"totalElements\",\"totalPages\"]",
+                  "    .forEach(k => pm.expect(d, \"thiếu field \" + k).to.have.property(k));",
+                  "});",
+                  "",
+                  "pm.test(\"mặc định: trang 0, size 10, first=true\", () => {",
+                  "  pm.expect(d.pageNo, \"pageNo phải 0-based\").to.eql(0);",
+                  "  pm.expect(d.pageSize).to.eql(10);",
+                  "  pm.expect(d.content.length, \"content vượt pageSize\").to.be.at.most(10);",
+                  "  pm.expect(d.first).to.eql(true);",
+                  "});",
+                  "",
+                  "pm.test(\"fetchedAt giảm dần (sort mặc định DESC)\", () => {",
+                  "  const ts = d.content.map(r => Date.parse(r.fetchedAt));",
+                  "  ts.forEach((t, i) => pm.expect(Number.isNaN(t), \"row \" + i + \" fetchedAt không parse được\").to.eql(false));",
+                  "  for (let i = 1; i < ts.length; i++)",
+                  "    pm.expect(ts[i - 1], \"row \" + (i - 1) + \" < row \" + i).to.be.at.least(ts[i]);",
+                  "});",
+                  "",
+                  "pm.test(\"mỗi row đúng 3 field đã chốt trong DTO\", () => {",
+                  "  d.content.forEach(r => {",
+                  "    pm.expect(Object.keys(r).sort()).to.eql([\"eurToVnd\",\"fetchedAt\",\"usdToVnd\"]);",
+                  "    pm.expect(r.usdToVnd).to.be.above(0);",
+                  "    pm.expect(r.eurToVnd).to.be.above(0);",
+                  "  });",
+                  "});",
+                  "",
+                  "pm.test(\"totalPages nhất quán với totalElements\", () => {",
+                  "  pm.expect(d.totalPages).to.eql(Math.ceil(d.totalElements / d.pageSize));",
+                  "});",
+                  "",
+                  "pm.test(\"đủ dữ liệu cho B2/B3\", () => {",
+                  "  pm.expect(d.totalElements, \"rate_history chưa đủ 2 row — chờ 1 tick\").to.be.at.least(2);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/rates/history?pageSize=10",
+              "host": [
+                "{{base}}/rates/history"
+              ],
+              "path": [],
+              "query": [
+                {
+                  "key": "pageSize",
+                  "value": "10"
+                }
+              ]
+            },
+            "description": "Envelope shape + row shape + totalPages"
+          },
+          "response": []
+        },
+        {
+          "name": "B2 pageNo=1&pageSize=1",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const d = pm.response.json();",
+                  "",
+                  "pm.test(\"200\", () => pm.response.to.have.status(200));",
+                  "",
+                  "pm.test(\"pageNo=1 không phải first\", () => {",
+                  "  pm.expect(d.pageNo).to.eql(1);",
+                  "  pm.expect(d.pageSize).to.eql(1);",
+                  "  pm.expect(d.first).to.eql(false);",
+                  "});",
+                  "",
+                  "pm.test(\"content.length = số phần tử còn lại\", () => {",
+                  "  const remaining = d.totalElements - d.pageSize * d.pageNo;",
+                  "  pm.expect(d.content.length).to.eql(Math.max(0, Math.min(d.pageSize, remaining)));",
+                  "  pm.expect(d.empty).to.eql(d.content.length === 0);",
+                  "});",
+                  "",
+                  "pm.test(\"last = không còn trang sau\", () => {",
+                  "  pm.expect(d.last).to.eql((d.pageNo + 1) * d.pageSize >= d.totalElements);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/rates/history?pageNo=1&pageSize=1",
+              "host": [
+                "{{base}}/rates/history"
+              ],
+              "path": [],
+              "query": [
+                {
+                  "key": "pageNo",
+                  "value": "1"
+                },
+                {
+                  "key": "pageSize",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "Paging arithmetic, first/last/empty"
+          },
+          "response": []
+        },
+        {
+          "name": "B3 history[0] == latest (cross-endpoint)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const d = pm.response.json();",
+                  "const latestAt  = pm.environment.get(\"latestAt\");",
+                  "const latestUsd = pm.environment.get(\"latestUsd\");",
+                  "",
+                  "pm.test(\"A1 đã chạy trước folder B\", () => {",
+                  "  pm.expect(latestAt, \"thiếu latestAt — chạy folder A trước\").to.be.a(\"string\");",
+                  "});",
+                  "",
+                  "pm.test(\"history[0] chính là bản ghi mà /latest trả về\", () => {",
+                  "  pm.expect(Date.parse(d.content[0].fetchedAt)).to.eql(Date.parse(latestAt));",
+                  "  pm.expect(d.content[0].usdToVnd, \"hai endpoint lệch số\").to.eql(latestUsd);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/rates/history?pageSize=1",
+              "host": [
+                "{{base}}/rates/history"
+              ],
+              "path": [],
+              "query": [
+                {
+                  "key": "pageSize",
+                  "value": "1"
+                }
+              ]
+            },
+            "description": "Cache read path and source of truth agree"
+          },
+          "response": []
+        },
+        {
+          "name": "B4 pageSize=101 → 400 RW-INVALID-PAGINATION",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const e = pm.response.json();",
+                  "",
+                  "pm.test(\"400 (không phải 500)\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"mã lỗi \" + \"RW-INVALID-PAGINATION\", () => pm.expect(e.code).to.eql(\"RW-INVALID-PAGINATION\"));",
+                  "pm.test(\"path trỏ đúng endpoint\", () => pm.expect(e.path).to.eql(\"/api/rates/history\"));",
+                  "pm.test(\"có message để đọc log\", () => pm.expect(e.message).to.be.a(\"string\").and.not.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/rates/history?pageSize=101",
+              "host": [
+                "{{base}}/rates/history"
+              ],
+              "path": [],
+              "query": [
+                {
+                  "key": "pageSize",
+                  "value": "101"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "B5 pageSize=0 → 400 RW-INVALID-PAGINATION",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const e = pm.response.json();",
+                  "",
+                  "pm.test(\"400 (không phải 500)\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"mã lỗi \" + \"RW-INVALID-PAGINATION\", () => pm.expect(e.code).to.eql(\"RW-INVALID-PAGINATION\"));",
+                  "pm.test(\"path trỏ đúng endpoint\", () => pm.expect(e.path).to.eql(\"/api/rates/history\"));",
+                  "pm.test(\"có message để đọc log\", () => pm.expect(e.message).to.be.a(\"string\").and.not.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/rates/history?pageSize=0",
+              "host": [
+                "{{base}}/rates/history"
+              ],
+              "path": [],
+              "query": [
+                {
+                  "key": "pageSize",
+                  "value": "0"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "B6 pageNo=-1 → 400 RW-INVALID-PAGINATION",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const e = pm.response.json();",
+                  "",
+                  "pm.test(\"400 (không phải 500)\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"mã lỗi \" + \"RW-INVALID-PAGINATION\", () => pm.expect(e.code).to.eql(\"RW-INVALID-PAGINATION\"));",
+                  "pm.test(\"path trỏ đúng endpoint\", () => pm.expect(e.path).to.eql(\"/api/rates/history\"));",
+                  "pm.test(\"có message để đọc log\", () => pm.expect(e.message).to.be.a(\"string\").and.not.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/rates/history?pageNo=-1",
+              "host": [
+                "{{base}}/rates/history"
+              ],
+              "path": [],
+              "query": [
+                {
+                  "key": "pageNo",
+                  "value": "-1"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "B7 from>to → 400 RW-INVALID-DATE-RANGE",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const e = pm.response.json();",
+                  "",
+                  "pm.test(\"400 (không phải 500)\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"mã lỗi \" + \"RW-INVALID-DATE-RANGE\", () => pm.expect(e.code).to.eql(\"RW-INVALID-DATE-RANGE\"));",
+                  "pm.test(\"path trỏ đúng endpoint\", () => pm.expect(e.path).to.eql(\"/api/rates/history\"));",
+                  "pm.test(\"có message để đọc log\", () => pm.expect(e.message).to.be.a(\"string\").and.not.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/rates/history?from=2026-01-02T00:00:00Z&to=2026-01-01T00:00:00Z",
+              "host": [
+                "{{base}}/rates/history"
+              ],
+              "path": [],
+              "query": [
+                {
+                  "key": "from",
+                  "value": "2026-01-02T00:00:00Z"
+                },
+                {
+                  "key": "to",
+                  "value": "2026-01-01T00:00:00Z"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "B8 sortBy=id → 400 RW-INVALID-SORT-FIELD",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const e = pm.response.json();",
+                  "",
+                  "pm.test(\"400 (không phải 500)\", () => pm.response.to.have.status(400));",
+                  "pm.test(\"mã lỗi \" + \"RW-INVALID-SORT-FIELD\", () => pm.expect(e.code).to.eql(\"RW-INVALID-SORT-FIELD\"));",
+                  "pm.test(\"path trỏ đúng endpoint\", () => pm.expect(e.path).to.eql(\"/api/rates/history\"));",
+                  "pm.test(\"có message để đọc log\", () => pm.expect(e.message).to.be.a(\"string\").and.not.empty);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/rates/history?sortBy=id",
+              "host": [
+                "{{base}}/rates/history"
+              ],
+              "path": [],
+              "query": [
+                {
+                  "key": "sortBy",
+                  "value": "id"
+                }
+              ]
+            },
+            "description": ""
+          },
+          "response": []
+        },
+        {
+          "name": "B9 sortDir=SIDEWAYS → 400 (code RW-*)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const e = pm.response.json();",
+                  "",
+                  "pm.test(\"400\", () => {",
+                  "  pm.expect(pm.response.code, \"sent=\" + pm.request.url).to.eql(400);",
+                  "});",
+                  "pm.test(\"code bắt đầu RW- (sortDir bind lỗi trước use case)\", () => {",
+                  "  pm.expect(e.code).to.match(/^RW-/);",
+                  "});",
+                  "pm.test(\"path đúng\", () => pm.expect(e.path).to.eql(\"/api/rates/history\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/rates/history?sortDir=SIDEWAYS",
+              "host": [
+                "{{base}}/rates/history"
+              ],
+              "path": [],
+              "query": [
+                {
+                  "key": "sortDir",
+                  "value": "SIDEWAYS"
+                }
+              ]
+            },
+            "description": "Bind failure happens before use case; exact code is RW-INVALID-REQUEST"
+          },
+          "response": []
+        },
+        {
+          "name": "B10 sortBy=createdAt&sortDir=ASC → 200",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const d = pm.response.json();",
+                  "",
+                  "pm.test(\"200 — whitelist không chặn giá trị hợp lệ\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"vẫn là Page đúng shape\", () => {",
+                  "  pm.expect(d.content).to.be.an(\"array\");",
+                  "  pm.expect(d.pageNo).to.eql(0);",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base}}/rates/history?sortBy=createdAt&sortDir=ASC",
+              "host": [
+                "{{base}}/rates/history"
+              ],
+              "path": [],
+              "query": [
+                {
+                  "key": "sortBy",
+                  "value": "createdAt"
+                },
+                {
+                  "key": "sortDir",
+                  "value": "ASC"
+                }
+              ]
+            },
+            "description": "Whitelist accepts valid value (guards against over-blocking)"
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

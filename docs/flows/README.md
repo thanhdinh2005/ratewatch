@@ -82,11 +82,9 @@ và các field bắt buộc (`base_code`, `rates.VND`, `rates.EUR`,
   — timeout connect 3s / read 10s; base URL và timeout lấy từ config.
 - [`backend/src/main/resources/application.yaml`](../../backend/src/main/resources/application.yaml) — `:52-59`.
 
-**Điểm cần biết (lệch giữa comment và code):** Javadoc của
-`MockRateApiClient` ghi chọn mode qua `app.failure-sim.mode`, nhưng code thực tế
-đọc query param `mode=` từ `app.api.base-url` (ví dụ
-`RATE_API_BASE_URL=https://mock?mode=TRANSPORT`). Nếu không có `mode=` hoặc
-parse lỗi, mock trả về `SUCCESS`.
+**Điểm cần biết:** `MockRateApiClient` chọn mode qua `app.failure-sim.mode`
+(env `FAILURE_SIM_MODE`), mặc định `SUCCESS`. Mode được đọc một lần lúc
+startup; giá trị sai làm app fail thay vì quay về `SUCCESS`.
 
 ---
 
@@ -299,7 +297,8 @@ fetch trùng. Nếu `app.schedule.enabled=false`, scheduler chỉ log
 
 - Các flow thuộc frontend (ví dụ attribution US-08) không có trong repo này nên
   không được vẽ.
-- CI/CD (US-10) chưa có file pipeline trong repo tại thời điểm này nên không có
-  sơ đồ riêng.
+- CI/CD (US-10) nằm ở `.github/workflows/` (build+test, docker push, deploy,
+  release). Đó là flow của công cụ, không phải flow runtime của app, nên không
+  vẽ ở đây; thứ tự job đọc trực tiếp từ tên workflow.
 - Nếu muốn thêm flow khác (ví dụ race condition giữa hai instance backend, hay
   luồng backup/restore), nên tách thành file `.mmd` mới và bổ sung bảng trên.

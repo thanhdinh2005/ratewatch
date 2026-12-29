@@ -16,6 +16,20 @@
     </appender>
 
     <!-- ========================================== -->
+    <!-- 1b. APPENDER: CONSOLE cho PROD (chỉ WARN/ERROR) -->
+    <!--     INFO chi tiết đã nằm trong file JSON bên dưới. -->
+    <!--     Nếu muốn docker compose logs chỉ còn ERROR: đổi WARN -> ERROR. -->
+    <!-- ========================================== -->
+    <appender name="CONSOLE_PROD" class="ch.qos.logback.core.ConsoleAppender">
+        <filter class="ch.qos.logback.classic.filter.ThresholdFilter">
+            <level>WARN</level>
+        </filter>
+        <encoder>
+            <pattern>%clr(%d{yyyy-MM-dd HH:mm:ss.SSS}){faint} %clr(%5p) %clr([%15.15t]){faint} %clr(%X{traceId:-}){yellow} %clr(%-40.40logger{39}){cyan} %clr(:){faint} %m%n%wEx</pattern>
+        </encoder>
+    </appender>
+
+    <!-- ========================================== -->
     <!-- 2. APPENDER: FILE JSON - APP LOG (INFO/WARN/ERROR chung, cho Loki/Grafana) -->
     <!-- ========================================== -->
     <appender name="JSON_APP_FILE" class="ch.qos.logback.core.rolling.RollingFileAppender">
@@ -90,8 +104,8 @@
 
     <springProfile name="prod">
         <root level="INFO">
-            <!-- Console để docker compose logs thấy lỗi/khởi động; file JSON cho thu thập log -->
-            <appender-ref ref="CONSOLE"/>
+            <!-- Console chỉ WARN/ERROR; INFO vào file JSON để thu thập log -->
+            <appender-ref ref="CONSOLE_PROD"/>
             <appender-ref ref="ASYNC_JSON_APP_FILE"/>
             <appender-ref ref="ASYNC_JSON_ERROR_FILE"/>
         </root>

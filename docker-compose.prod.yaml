@@ -1,0 +1,226 @@
+# =============================================================================
+# RateWatch — production simulation (2 GB RAM / 1 vCPU)
+#
+# This file does NOT describe the homelab. It describes the smallest box the
+# project is allowed to run on, so every number you measure here is a number
+# you can defend about production.
+#
+# It is a *simulation*, enforced with cgroups:
+#   - RAM:  every service has a hard mem_limit; the sum is 1728 MiB of 2048 MiB,
+#           leaving ~300 MiB for the kernel, docker daemon and page cache.
+#   - CPU:  every container is pinned to core 0 (`cpuset`), so they contend for
+#           one physical core exactly like four processes on a 1 vCPU VPS.
+#           `cpus: 1` also caps each container at one core's worth of quota and
+#           makes the JVM report availableProcessors()=1 (it reads cpu.max,
+#           it does NOT read cpuset).
+#   - Swap: memswap_limit == mem_limit, so the stack dies with an OOM kill
+#           instead of thrashing on swap for ten minutes. A swapless VPS is the
+#           assumption; make the failure mode match the assumption.
+#
+# Run it with a separate project name so it never shares containers, networks
+# or volumes with the local stack:
+#
+#   docker compose -f docker-compose.prod.yaml up -d
+#   docker compose -f docker-compose.prod.yaml down
+#
+# The local file (docker-compose.yaml) stays untouched: it points at the
+# homelab's external volumes on purpose.
+# =============================================================================
+name: ratewatch-prod
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: prod-postgres
+    restart: unless-stopped
+
+    # 25% of the box. shared_buffers=128MB is 25% of this limit, which is the
+    # usual 25/75 split between shared buffers and the OS page cache.
+    mem_limit: 512m
+    cpus: 1
+    cpuset: "0"
+    # /dev/shm must be >= shared_buffers or Postgres logs
+    # "could not resize shared memory segment" and falls back to slow paths.
+    shm_size: 256mb
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - effective_cache_size=320MB
+      - -c
+      - max_connections=30
+      - -c
+      - work_mem=4MB
+
+    environment:
+      POSTGRES_DB: ${DB_NAME:-ratewatch_java_db}
+      POSTGRES_USER: ${DB_USERNAME:-app}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-app}
+    # No published port, on purpose: a production box does not expose Postgres
+    # to the host. Inspect it with `docker exec -it prod-postgres psql -U app`,
+    # or add a temporary override file when you really need a local tunnel.
+    # A fresh volume, NOT the homelab's external one: the simulation must run
+    # its own Flyway migrations on an empty database.
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  redis:
+    image: redis:7.4-alpine
+    container_name: prod-redis
+    restart: unless-stopped
+
+    mem_limit: 128m
+    cpus: 1
+    cpuset: "0"
+    # Redis is a cache here, never the source of truth, so eviction under
+    # pressure is safe. Without maxmemory the container would be OOM-killed;
+    # with it, Redis evicts and keeps serving.
+    command:
+      - sh
+      - -c
+      - >-
+        exec redis-server
+        --appendonly yes
+        --maxmemory 96mb
+        --maxmemory-policy allkeys-lru
+        --requirepass "$$REDIS_PASSWORD"
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-secret}
+    # No published port, same reason as Postgres.
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=$$REDIS_PASSWORD redis-cli ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  backend:
+    # On the real VPS the image comes from Docker Hub (see module-deploy.yml:
+    # ${DOCKERHUB_USERNAME}/ratewatch:${APP_VERSION}). For a local simulation
+    # it defaults to the image you built, so no registry login is needed.
+    image: ${BACKEND_IMAGE:-ratewatch-backend:latest}
+    container_name: prod-backend
+    restart: unless-stopped
+
+    # 768 MiB of the 2 GB box. With no JVM flag, MaxHeapSize becomes 25% of
+    # this limit (~192 MiB) because JDK 21 reads the cgroup memory limit.
+    # That is the baseline you measure BEFORE tuning anything.
+    mem_limit: 768m
+    memswap_limit: 768m
+    cpus: 1
+    cpuset: "0"
+
+    env_file:
+      - .env
+    environment:
+      # Overridable so the failure-sim profile (US-09) can be layered on for a
+      # fault-injection run without editing this file:
+      #   SPRING_PROFILES_ACTIVE=prod,failure-sim FAILURE_SIM_MODE=TRANSPORT \
+      #   docker compose -f docker-compose.prod.yaml up -d --force-recreate backend
+      # Defaults are exactly what production runs: real client, SUCCESS mode.
+      SPRING_PROFILES_ACTIVE: ${SPRING_PROFILES_ACTIVE:-prod}
+      FAILURE_SIM_MODE: ${FAILURE_SIM_MODE:-SUCCESS}
+      APP_PORT: 8081
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_NAME: ${DB_NAME:-ratewatch_java_db}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+      # Passthroughs so you can silence the external calls while measuring a
+      # baseline (the tick would otherwise hit the real provider and Supabase):
+      #   RATE_SYNC_ENABLED=false REALTIME_ENABLED=false docker compose \
+      #     -f docker-compose.prod.yaml up -d
+      RATE_SYNC_ENABLED: ${RATE_SYNC_ENABLED:-true}
+      REALTIME_ENABLED: ${REALTIME_ENABLED:-true}
+      # Measure this, do not copy it. Uncomment one variable at a time and
+      # compare RSS + startup time with the same command:
+      #   JAVA_TOOL_OPTIONS="-XX:MaxRAMPercentage=15" docker compose \
+      #     -f docker-compose.prod.yaml up -d --force-recreate backend
+      # JAVA_TOOL_OPTIONS is read by the JVM regardless of the image
+      # ENTRYPOINT, so no rebuild is needed for each experiment.
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:-}
+    ports:
+      - "127.0.0.1:${APP_PORT:-8081}:8081"
+    volumes:
+      - ./logs:/app/logs
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    # This is the health gate the CI is still missing. It probes the same
+    # endpoint Prometheus scrapes, through the same context path (/api), so a
+    # green healthcheck means "the HTTP server answers", not "the process is
+    # alive". start_period is generous because JIT + Flyway on one core are
+    # slow: measure it, then tighten it.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - curl -fsS http://127.0.0.1:8081/api/actuator/health | grep -q '"status":"UP"'
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 120s
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  prometheus:
+    image: prom/prometheus:v2.55.1
+    container_name: prod-prometheus
+    restart: unless-stopped
+
+    mem_limit: 320m
+    cpus: 1
+    cpuset: "0"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      # 7d instead of 15d: a small VPS has a small disk, and 7 days is enough
+      # to answer "was the last tick healthy" questions.
+      - --storage.tsdb.retention.time=7d
+      - --storage.tsdb.retention.size=256MB
+    volumes:
+      - ./monitoring/prometheus.prod.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      # 9091 by default because the local stack already owns 9090; on the real
+      # VPS this is 9090.
+      - "127.0.0.1:${PROMETHEUS_PORT:-9091}:9090"
+    depends_on:
+      backend:
+        condition: service_started
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+# adminer is deliberately absent: it is a developer tool, it has no business
+# on a 2 GB production box, and it was only ever reached over SSH forwarding.
+
+volumes:
+  postgres_data:
+  redis_data:
+  prometheus_data:

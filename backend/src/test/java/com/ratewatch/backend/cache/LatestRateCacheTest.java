@@ -2,6 +2,7 @@ package com.ratewatch.backend.cache;
 
 import com.ratewatch.backend.config.CacheProperties;
 import com.ratewatch.backend.entity.RateHistory;
+import com.ratewatch.backend.metrics.RateWatchMetrics;
 import com.ratewatch.backend.repository.RateHistoryRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -78,6 +79,9 @@ class LatestRateCacheTest {
   @Mock
   private RateHistoryRepository rateHistoryRepository;
 
+  @Mock
+  private RateWatchMetrics metrics;
+
   private LatestRateCache cache;
 
   @BeforeEach
@@ -88,7 +92,7 @@ class LatestRateCacheTest {
     // the fixture, not on the behaviour under test.
     given(redisTemplate.opsForValue()).willReturn(valueOps);
     cache = new LatestRateCache(redisTemplate, rateHistoryRepository,
-        new CacheProperties(KEY, TTL));
+        new CacheProperties(KEY, TTL), metrics);
   }
 
   // ------------------------------------------------------------------ helpers

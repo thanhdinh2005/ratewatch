@@ -64,7 +64,7 @@ flowchart LR
     subgraph EXT["External services"]
         ERA["open.er-api.com"]
         SB["Supabase Cloud<br/>trigger row id=latest"]
-        PROM["Prometheus / Grafana<br/>optional"]
+        PROM["Prometheus<br/>Grafana: chưa có"]
     end
 
     UI -->|"GET /api/rates/latest"| RC
@@ -142,13 +142,13 @@ flowchart LR
 | US-07 | `RateController` (`/api/rates/latest`, `/api/rates/history`), `GlobalExceptionHandler` | Có integration test cho API và lỗi validate |
 | US-08 | `RateController` (`/api/rates/attribution`), `AttributionProperties` | Backend đã xong; phần render trên UI nằm ngoài repo này |
 | US-09 | `MockRateApiClient`, profile `failure-sim` | Có code và notebook mô phỏng; chưa có test tự động riêng cho mock |
-| US-10 | CI/CD pipeline | **Chưa có**: repo chưa có `.github/workflows` hay pipeline tương đương; mới có Dockerfile và tài liệu deploy |
+| US-10 | `.github/workflows/` (5 workflow) | Có: build+test → push image tag `sha-<short>` → deploy qua Tailscale SSH + health gate 60×3s (job fail nếu healthcheck không `UP`); rollback mới dừng ở in hint, chưa tự động |
 
 ## Điểm cần lưu ý khi đọc code
 
-- `MockRateApiClient` đọc mode qua query param `mode=` của `app.api.base-url`
-  (ví dụ `...?mode=TRANSPORT`), không phải property `app.failure-sim.mode` như
-  Javadoc đang ghi.
+- `MockRateApiClient` đọc mode qua `app.failure-sim.mode` (env
+  `FAILURE_SIM_MODE`), mặc định `SUCCESS`. Giá trị không hợp lệ làm app fail
+  ngay lúc startup — cố ý, để một lần "simulate" không thể âm thầm thành công.
 - `RateApiResponse` vẫn còn Javadoc nói US-08 nằm ở frontend; hiện backend đã có
   endpoint attribution riêng.
 - Khi `app.realtime.enabled=false`, listener/publisher bỏ qua việc gọi Supabase.

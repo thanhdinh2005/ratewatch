@@ -35,6 +35,8 @@ build/
 
 backend/.env
 .env
+.env.dev
+.env.prod
 .claude
 
 logs/

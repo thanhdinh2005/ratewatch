@@ -2,6 +2,7 @@ package com.ratewatch.backend.cache;
 
 import com.ratewatch.backend.config.CacheProperties;
 import com.ratewatch.backend.entity.RateHistory;
+import com.ratewatch.backend.metrics.RateWatchMetrics;
 import com.ratewatch.backend.repository.RateHistoryRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -47,6 +48,7 @@ public class LatestRateCache {
   private final RedisTemplate<String, LatestRate> latestRateRedisTemplate;
   private final RateHistoryRepository rateHistoryRepository;
   private final CacheProperties cacheProperties;
+  private final RateWatchMetrics metrics;
 
   /**
    * The newest known rate, from Redis when possible.
@@ -94,6 +96,7 @@ public class LatestRateCache {
         .get(cacheProperties.key());
 
       if (cacheRate != null) {
+        metrics.recordCacheLookup("hit");
         log.debug(
           "rate_cache.hit key={} fetchedAt={}",
           cacheProperties.key(),
@@ -105,6 +108,7 @@ public class LatestRateCache {
         "rate_cache.unavailable key={}",
         cacheProperties.key(),
         e);
+      metrics.recordCacheLookup("redis_unavailable");
 
       history = rateHistoryRepository.findTopByOrderByFetchedAtDesc()
         .orElse(null);
@@ -120,6 +124,7 @@ public class LatestRateCache {
         "rate_cache.deserialization_failed key={}",
         cacheProperties.key(),
         e);
+      metrics.recordCacheLookup("deserialization_failed");
 
       try {
         latestRateRedisTemplate.delete(cacheProperties.key());
@@ -153,9 +158,11 @@ public class LatestRateCache {
         // Cold start. Worth a line: without it, "both tiers are empty" is
         // indistinguishable from a bug that returns empty, and this is the
         // first thing to check when a fresh deploy shows no data.
+        metrics.recordCacheLookup("empty");
         log.info("rate_cache.empty key={}", cacheProperties.key());
         return Optional.empty();
       } else {
+        metrics.recordCacheLookup("miss");
         LatestRate newRate = LatestRate.from(history);
 
         try {

@@ -2,6 +2,12 @@ spring:
   jpa:
     show-sql: false
 
+server:
+  # The base config is `port: ${APP_PORT}` with no default, which aborts every
+  # @SpringBootTest with "Could not resolve placeholder 'APP_PORT'". A random
+  # port keeps tests independent of APP_PORT and of the local dev server.
+  port: 0
+
 management:
   endpoint:
     health:
